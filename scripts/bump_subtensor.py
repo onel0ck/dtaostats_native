@@ -17,8 +17,7 @@ What it does, all derived from the release's own files so nothing is hand-mainta
      (`dtaostats-native metadata-hash`, as substrate-wasm-builder would) and written to
      .cargo/config.toml as RUNTIME_METADATA_HASH; the second build only recompiles the
      crates that read it. Then cargo test (all of step 4 skipped with --no-build).
-  5. docker-compose.yml: the default node image tag (SUBTENSOR_TAG) is set to the release.
-  6. scripts/vendor_patched.sh: the subtensor pin (tag, commit); the script then checks the
+  5. scripts/vendor_patched.sh: the subtensor pin (tag, commit); the script then checks the
      release out into vendor/subtensor with patches/pallet-subtensor-step.patch, and
      .cargo/config.toml points every subtensor crate there. If the release moved its
      safe-bigmath pin, the script stops: refresh patches/safe-bigmath-ln2-cache.patch
@@ -52,15 +51,59 @@ def fetch(tag: str, path: str) -> str:
         return r.read().decode()
 
 
-def sdk_rev(manifest: dict) -> str:
+def sdk_rev(manifest: dict) -> str | None:
+    """The polkadot-sdk git rev the release depends on, or None when the release vendors
+    polkadot-sdk in its own tree (path = "vendor/polkadot-sdk/...", since v502)."""
+    deps = manifest["workspace"]["dependencies"].values()
     revs = {
         v["rev"]
-        for v in manifest["workspace"]["dependencies"].values()
+        for v in deps
         if isinstance(v, dict) and "polkadot-sdk" in v.get("git", "") and "rev" in v
     }
+    if not revs and any(isinstance(v, dict) and v.get("path", "").startswith("vendor/polkadot-sdk/")
+                        for v in deps):
+        return None
     if len(revs) != 1:
         sys.exit(f"expected one polkadot-sdk rev in the release, found {revs}")
     return revs.pop()
+
+
+SDK_DEP = re.compile(r'\{ git = "https://github\.com/RaoFoundation/polkadot-sdk\.git", rev = "[0-9a-f]+"'
+                     r'|\{ path = "vendor/subtensor/vendor/polkadot-sdk/[^"]+"')
+
+
+def vendored_sdk_paths() -> dict[str, tuple[str, bool]]:
+    """package name -> (directory, has a "std" feature) of every crate in the release's
+    vendored polkadot-sdk."""
+    tree = ROOT / "vendor" / "subtensor" / "vendor" / "polkadot-sdk"
+    out = {}
+    for manifest in tree.rglob("Cargo.toml"):
+        doc = tomllib.loads(manifest.read_text())
+        name = doc.get("package", {}).get("name")
+        if name and name not in out:
+            out[name] = (manifest.parent.relative_to(ROOT).as_posix(), "std" in doc.get("features", {}))
+    return out
+
+
+def pin_sdk_to_vendor(text: str) -> str:
+    """Our direct polkadot-sdk dependencies -> path deps into the release's vendored copy,
+    so that they are the very crates the runtime is built from. Like the release, without
+    default features (plus "std"): a default feature such as pallet-aura's session-keys
+    would otherwise be switched on for the runtime too (cargo unifies features)."""
+    paths = vendored_sdk_paths()
+    lines = []
+    for line in text.splitlines():
+        m = SDK_DEP.search(line)
+        if m:
+            name = line.split(" = ", 1)[0].strip()
+            if name not in paths:
+                sys.exit(f"{name}: not found in vendor/subtensor/vendor/polkadot-sdk")
+            path, has_std = paths[name]
+            rest = re.sub(r'^(, default-features = false)?(, features = \["std"\])?', "", line[m.end():])
+            spec = f'{{ path = "{path}"' + (', default-features = false, features = ["std"]' if has_std else "")
+            line = line[:m.start()] + spec + rest
+        lines.append(line)
+    return "\n".join(lines) + "\n"
 
 
 def toml_value(spec: dict) -> str:
@@ -161,17 +204,16 @@ def main() -> None:
     cargo_toml = ROOT / "Cargo.toml"
     text = cargo_toml.read_text()
     text = re.sub(r'(subtensor", tag = ")[^"]+"', rf'\g<1>{args.tag}"', text)
-    text = re.sub(r'(polkadot-sdk\.git", rev = ")[0-9a-f]+"', rf'\g<1>{rev}"', text)
+    if rev:
+        text = re.sub(r'(polkadot-sdk\.git", rev = ")[0-9a-f]+"', rf'\g<1>{rev}"', text)
     cargo_toml.write_text(text)
-
-    # The node image of docker-compose.yml runs the same release.
-    compose = ROOT / "docker-compose.yml"
-    compose.write_text(re.sub(r"(SUBTENSOR_TAG:-)v\d+", rf"\g<1>{args.tag}", compose.read_text()))
 
     (ROOT / ".cargo").mkdir(exist_ok=True)
     (ROOT / ".cargo" / "config.toml").write_text(patch_tables(upstream, args.tag) + vendor_patched(upstream, args.tag))
+    if not rev:  # needs the checkout vendor_patched just made
+        cargo_toml.write_text(pin_sdk_to_vendor(cargo_toml.read_text()))
     (ROOT / "Cargo.lock").write_text(fetch(args.tag, "Cargo.lock"))
-    print(f"pinned subtensor {args.tag}, polkadot-sdk {rev[:12]}")
+    print(f"pinned subtensor {args.tag}, polkadot-sdk {rev[:12] if rev else 'vendored in the release'}")
 
     # Resolve the graph once (fetches git sources, updates Cargo.lock), then prune.
     subprocess.run(["cargo", "metadata", "--format-version", "1"], cwd=ROOT, check=True,

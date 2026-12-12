@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use frame_support::traits::StorageInfoTrait;
 use node_subtensor_runtime::{
     AllPalletsWithSystem, AuraConfig, BalancesConfig, Header, Runtime, RuntimeCall, RuntimeGenesisConfig,
-    RuntimeOrigin, SubtensorModuleConfig,
+    RuntimeOrigin, SubtensorModule, SubtensorModuleConfig,
 };
 use sp_core::twox_128;
 use sp_runtime::{
@@ -750,6 +750,63 @@ fn root_sell_scenario_sells_queued_root_dividends() {
     let (p_sell, _) = sell.samples[&50][&u16::from(netuid)];
     let (p_hold, _) = hold.samples[&50][&u16::from(netuid)];
     assert!(p_sell < p_hold, "selling lowers the price: {p_sell} vs {p_hold}");
+}
+
+/// Miners sell the whole incentive and nothing else: also when the hotkey earns dividends
+/// in the same epoch (all miners of sn58), and when it is auto-staked to another hotkey.
+#[test]
+fn miners_sell_exactly_their_incentive() {
+    let (mut ext, _, netuid) = small_chain();
+    let (miner, incentive, dividends) = (hotkey2(), 3 * TAO, 2 * TAO);
+    let run = |ext: &mut TestExternalities<_>, destination: Option<AccountId>, consensus| {
+        ext.execute_with(|| {
+            pallet_subtensor::SubnetEpochConsensus::<Runtime>::insert(netuid, consensus);
+            pallet_subtensor::Owner::<Runtime>::insert(&miner, owner2());
+            if let Some(d) = &destination {
+                pallet_subtensor::AutoStakeDestination::<Runtime>::insert(owner2(), netuid, d);
+            }
+            let at = destination.clone().unwrap_or(miner.clone());
+            let held = |hk: &AccountId| {
+                u64::from(SubtensorModule::get_stake_for_hotkey_and_coldkey_on_subnet(hk, &owner2(), netuid))
+            };
+            let epoch = |incentive: u64, dividends: u64| {
+                SubtensorModule::distribute_dividends_and_incentives(
+                    netuid,
+                    0.into(),
+                    BTreeMap::from([(miner.clone(), incentive.into())]),
+                    BTreeMap::from([(miner.clone(), substrate_fixed::types::U96F32::from_num(dividends))]),
+                    BTreeMap::new(),
+                )
+            };
+            pallet_subtensor::sim_incentive::record(true);
+            epoch(0, 10 * TAO); // a position that can earn more dividends
+            let value = || {
+                let alpha = u64::from(pallet_subtensor::TotalHotkeyAlpha::<Runtime>::get(&at, netuid)) as f64;
+                alpha / f64::from(pallet_subtensor::TotalHotkeySharesV2::<Runtime>::get(&at, netuid))
+            };
+            let (before, share) = (held(&at), value());
+            epoch(incentive, 0);
+            assert!((held(&at) - before).abs_diff(incentive) <= 2);
+            assert!((value() / share - 1.0).abs() < 1e-6, "incentive is not a staker's yield");
+            epoch(0, dividends);
+            let mut sellers = sim::MinerSellers::default();
+            sellers.after_block();
+            let kept = held(&at) - before;
+            let want = if at == miner { dividends } else { 0 };
+            assert!(kept.abs_diff(want) <= 4, "kept {kept}, dividends {want}");
+            assert!(sellers.sold_tao > 0.0);
+            let sold = sellers.sold_tao;
+            sellers.after_block();
+            assert_eq!(sellers.sold_tao, sold, "sold once");
+            pallet_subtensor::sim_incentive::record(false);
+            epoch(incentive, 0);
+            assert!(pallet_subtensor::sim_incentive::take().is_empty(), "off outside a forecast");
+        })
+    };
+    use pallet_subtensor::EpochConsensus::{Null, Yuma};
+    run(&mut ext, None, Yuma);
+    run(&mut ext, None, Null);
+    run(&mut ext, Some(hotkey()), Yuma);
 }
 
 #[test]

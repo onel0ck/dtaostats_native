@@ -101,7 +101,7 @@ state:
 | --- | --- | --- |
 | hold | `*_no_root_sell` | nothing: root dividends stay in the beta baskets, as the chain does by itself |
 | root sells | `yield_per_*`, `price_drop_*`, `net_yield_per_4week`, `locked_increase_per_block` | each root dividend credited to a basket (the escrow stake on the validator's hotkey) is taken out and sold on its subnet, every 10 blocks |
-| root and miners sell | `est_yield_per_4week`, `yield_4wpct` | additionally, after every epoch, each miner unstakes what it just earned (`unstake_from_subnet`, the `remove_stake` path) |
+| root and miners sell | `est_yield_per_4week`, `yield_4wpct` | additionally, in the block of every epoch, each miner sells exactly the incentive the runtime credited to it, wherever it was staked: on its own hotkey (also when that hotkey earns dividends too, as all miners of sn58 do) or on the hotkey its coldkey auto-stakes to |
 
 Empty blocks would run the chain in a void. Inside every simulated block, after the
 inherents, the chain's non-trading actors keep acting: the TAO/USD oracle feeds, and
@@ -641,7 +641,7 @@ and applied by `scripts/vendor_patched.sh` (the Dockerfile runs it before the bu
 the pinned commits, checks them and applies the patches; `bump_subtensor.py` moves the
 subtensor pin with the release and stops if a patch no longer applies.
 
-* `pallet-subtensor-step.patch` (4 files, 51 lines added, 6 changed) adds the forecast's time step
+* `pallet-subtensor-step.patch` (4 files) adds the forecast's time step
   (Time steps, above): a thread-local `sim_step` that is 1 unless a forecast thread sets
   it, used at four places: the block emission (`get_block_emission_for_issuance`,
   times the step), the three price moving averages (`update_moving_price`,
@@ -652,7 +652,12 @@ subtensor pin with the release and stops if a patch no longer applies.
   bit for bit. Proof: the patched build re-executes live blocks with every state root
   matching (`verify`, and `serve` checks each imported block), and its `report
   --horizons 1d --steps 1` JSON is byte-identical to that of the unpatched build
-  (Accuracy, "Time steps against per-block").
+  (Accuracy, "Time steps against per-block"; done before the next item was added).
+  The same patch records miner incentive for the forecast (`sim_incentive`, off unless a
+  forecast thread switches it on): each payment is noted where the epoch credits it, and
+  miners sell exactly that. While it is on, epoch credits to a hotkey's owner always mint
+  shares. On Null-consensus subnets (sn58, sn116, sn120) the release credits a sole
+  staker without minting any, which would show the owner's incentive as a staker's yield.
 * `safe-bigmath-ln2-cache.patch` speeds up the swap's fixed-point power function, which
   every swap and swap quote calls (53 % of a simulated block): `ln(1/2)` is computed once
   per precision instead of on every call, and results are memoized per thread (a pure
@@ -759,7 +764,19 @@ What v498 changed (v497..v498 diff of `pallets/` and `runtime/`):
 Historical blocks before 9638795 run v497. The validations against them (the forecast
 at 9635978, the 6-day backtest from 9589500: "Validation of the actors") were run on v497
 builds of the actor code (commits a43ff5f and b9539e4, which give identical backtests);
-HEAD pins v498.
+that build pinned v498.
+
+#### 498 → 502
+
+Finney went to 499 at block 9679903 (8 December), 501 at 9693957 and 502 at 9695241
+(both 10 December); 500 never ran. Since v502 the release has no polkadot-sdk git
+revision to copy: it carries the SDK in `vendor/polkadot-sdk`. `bump_subtensor.py` now
+recognises that and turns our direct polkadot-sdk dependencies into path dependencies on
+that copy (checked out in `vendor/subtensor`), without default features, as the release
+does: pallet-aura's default `session-keys` would otherwise be switched on for the
+runtime, whose new authority ids do not support it. Both patches in `patches/` apply
+unchanged, and no code of the tool changed for the new runtime. The v502 build followed
+the live chain from a v502 lite node with every imported block's state root matching.
 
 ## Accuracy
 
@@ -908,11 +925,41 @@ Reading it:
 * **Largest differences are on a few young or thin subnets** (sn130, sn78, sn76, sn58,
   sn7): their 4-week yields and drops depend on how the epoch result, the emission share
   and the pool depth evolve over the month, which compounds the step differences.
-* **`est_yield_per_4week` differs most** (only 44 subnets within 5 %): it is a
+* **`est_yield_per_4week` differs most** (only 44 subnets within 5 %; that build left
+  out much of the miners' incentive, see "Miners' sales, December 2026" below): it is a
   difference of two large terms (dividend yield minus the price drop with miners
   selling), and the miner-sale scenario is modelled differently: here each miner's
   incentive is taken out of its stake and sold right after each epoch pays it, the
   Python backend sells the miners' share of each step's alpha emission as it is emitted.
+
+#### Miners' sales, December 2026
+
+The table above predates a fix. Miners' sales were inferred from the growth of their
+hotkeys' stake, leaving out hotkeys that also earn dividends and incentive auto-staked
+elsewhere; on sn58 and sn116 every miner earns dividends, so nothing was sold there.
+The forecast now sells the incentive the runtime credits, payment by payment (Patched
+dependencies). Both backends at block 9702000 (v502), 1-week horizon, 134 subnets,
+absolute difference in percentage points:
+
+| key | median | p90 | max |
+| --- | --- | --- | --- |
+| `price_drop_one_week` | 0.016 | 0.122 | 4.21 (sn133) |
+| `net_yield_per_week` | 0.014 | 0.125 | 6.70 (sn133) |
+| `est_yield_per_week` (miners sell) | 0.013 | 0.163 | 2.93 (sn133) |
+
+Same block, the default 4-week forecast:
+
+| key | median | p90 | max |
+| --- | --- | --- | --- |
+| `price_drop_one_day` | 0.004 | 0.356 | 2.89 (sn135) |
+| `price_drop_four_weeks` | 0.088 | 0.980 | 5.02 (sn74) |
+| `net_yield_per_4week` | 0.092 | 1.011 | 5.15 (sn74) |
+| `yield_4wpct` (miners sell) | 0.032 | 0.341 | 4.43 (sn74) |
+
+sn58 `yield_4wpct` is −32.4 % here and −31.5 % there.
+
+`est_yield_per_week` before the fix and now, with the Python backend: sn58 +2.0, −15.3,
+−14.9 %; sn116 −3.8, −26.8, −26.8 %; sn120 +2.5, −0.04, −0.06 %.
 
 Native output and the Python backend output used for this table are reproducible with
 `dtaostats-native report --snapshot data/finney-9631100-full.snap --days 28
@@ -1074,8 +1121,6 @@ missing storage the flush reads cannot hide again.
 * The 30-block steps move the root-sells columns of the few subnets whose price falls
   ~20 % a day by up to 3 points on the first day (Accuracy, "Time steps against
   per-block"); `DTAOSTATS_FORECAST_STEPS=1` is exact, at 2.8× the time.
-* `est_yield_per_4week` differs most from the Python backend (Accuracy): the two model
-  miners' sales differently.
 * The takeover-simulation columns `TH` .. `underwater` use the Python backend's
   reconstruction of the original page's stylised model (arithmetic on the pool, not chain
   logic); the original's `F` and `gain*` columns are not reproduced by either backend.

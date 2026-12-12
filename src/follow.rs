@@ -505,8 +505,8 @@ fn publish(ext: &mut Ext, block_hash: H256, slot: &Mutex<ForecastSlot>, output: 
         Ok(()) => log::info!("#{}: metrics in {:.0?}", snapshot.block, t.elapsed()),
         Err(e) if e.contains("Permission denied") => log::error!(
             "#{}: {e}: the output directory must be writable for uid {} (docker compose: \
-             DTAOSTATS_UID and DTAOSTATS_GID must name a user that may write there, or leave \
-             both unset to run as root; see README)",
+             ./data belongs to whoever cloned; set DTAOSTATS_UID=$(id -u) and \
+             DTAOSTATS_GID=$(id -g) when that is not uid 1000; see README)",
             snapshot.block,
             current_uid()
         ),

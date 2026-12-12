@@ -20,9 +20,10 @@
 
 use std::{collections::BTreeMap, time::Instant};
 
-use codec::Encode;
+use codec::{Decode, Encode};
 use node_subtensor_runtime::{
-    Executive, Header, Runtime, RuntimeCall, RuntimeOrigin, SubtensorModule, UncheckedExtrinsic,
+    Executive, Header, Runtime, RuntimeCall, RuntimeOrigin, SubtensorModule,
+    UncheckedExtrinsic,
 };
 use pallet_subtensor as st;
 use sp_consensus_aura::{AURA_ENGINE_ID, Slot};
@@ -436,11 +437,6 @@ impl ActorSet {
         }
     }
 
-    /// Neurons registered since the last call: (subnet, hotkey).
-    pub(crate) fn take_new_neurons(&mut self) -> Vec<(NetUid, AccountId)> {
-        self.registrations.as_mut().map(|r| std::mem::take(&mut r.new)).unwrap_or_default()
-    }
-
     pub(crate) fn summary(&self) -> String {
         let mut parts = vec![];
         if let Some(o) = &self.oracle {
@@ -494,7 +490,6 @@ pub(crate) struct Registrants {
     pub(crate) registered: u64,
     pub(crate) tao: f64,
     pub(crate) refused: BTreeMap<String, u64>,
-    new: Vec<(NetUid, AccountId)>,
 }
 
 fn registrant_key(index: u64, role: u8) -> AccountId {
@@ -548,7 +543,7 @@ impl Registrants {
                 subnets.push((netuid, count as f64 / window as f64, 0.5, price));
             }
         }
-        Self { subnets, priced, waited: 0, keys: 0, registered: 0, tao: 0.0, refused: BTreeMap::new(), new: vec![] }
+        Self { subnets, priced, waited: 0, keys: 0, registered: 0, tao: 0.0, refused: BTreeMap::new() }
     }
 
     /// Registrations per day over all subnets, at the measured rates.
@@ -583,7 +578,6 @@ impl Registrants {
                     Ok(_) => {
                         self.registered += 1;
                         self.tao += burn as f64 / 1e9;
-                        self.new.push((netuid, hotkey));
                     }
                     Err(e) => *self.refused.entry(format!("{e:?}")).or_default() += 1,
                 }
@@ -827,74 +821,39 @@ impl StakeProbe {
     }
 }
 
-/// Miners whose fresh incentive is sold after each epoch.
-struct MinerSellers {
-    miners: BTreeMap<NetUid, Vec<AccountId>>,
-    before: BTreeMap<NetUid, Vec<u64>>,
-    sold_tao: f64,
+/// Sells the incentive epochs pay to miners, in the block that pays it.
+///
+/// The step patch notes every incentive the runtime credits (`sim_incentive`): the amount
+/// left after collateral, and the position it went to (the miner's hotkey, or the hotkey
+/// its coldkey auto-stakes to). Exactly that is taken out again, as `remove_stake` would,
+/// and sold in one swap per subnet: the same alpha into the same pool in the same block,
+/// so the price path differs only by the fee rounding of one swap versus several.
+///
+/// Nothing is inferred from stake growth: a hotkey may earn dividends next to its
+/// incentive (all miners of sn58 and sn116 do), and the two cannot be told apart there.
+#[derive(Default)]
+pub(crate) struct MinerSellers {
+    pub(crate) sold_tao: f64,
 }
 
 impl MinerSellers {
-    fn new(netuids: &[NetUid]) -> Self {
-        let mut miners = BTreeMap::new();
-        for &netuid in netuids {
-            let owner = st::SubnetOwnerHotkey::<Runtime>::get(netuid);
-            let keys: Vec<AccountId> = st::Keys::<Runtime>::iter_prefix_values(netuid)
-                .filter(|hk| *hk != owner)
-                .filter(|hk| st::AlphaDividendsPerSubnet::<Runtime>::get(netuid, hk) == 0.into())
-                .collect();
-            miners.insert(netuid, keys);
-        }
-        Self { miners, before: BTreeMap::new(), sold_tao: 0.0 }
-    }
-
-    /// A neuron registered during the simulation (registrations actor) mines and sells too.
-    fn add(&mut self, netuid: NetUid, hotkey: AccountId) {
-        self.miners.entry(netuid).or_default().push(hotkey);
-    }
-
-    /// Before block `n`: remember the stake of miners on subnets whose epoch may fire.
-    fn before_block(&mut self, n: u64) {
-        self.before.clear();
-        for (&netuid, keys) in &self.miners {
-            let due = SubtensorModule::should_run_epoch(netuid, n)
-                || st::PendingEpochAt::<Runtime>::get(netuid) != 0;
-            if due {
-                let stakes = keys
-                    .iter()
-                    .map(|hk| u64::from(st::TotalHotkeyAlpha::<Runtime>::get(hk, netuid)))
-                    .collect();
-                self.before.insert(netuid, stakes);
-            }
-        }
-    }
-
-    /// After block `n`: every miner on a subnet whose epoch ran sells what it gained.
-    /// The gains are taken out of the miners' stakes (as `remove_stake` would) and sold
-    /// in one swap per subnet: the same alpha into the same pool in the same block, so
-    /// the price path differs only by the fee rounding of one swap versus several,
-    /// while dozens of swaps per epoch were the most expensive part of this scenario.
-    fn after_block(&mut self, n: u64) {
-        for (netuid, stakes) in std::mem::take(&mut self.before) {
-            if st::LastEpochBlock::<Runtime>::get(netuid) != n {
-                continue;
-            }
-            let mut taken = 0u64;
-            for (hotkey, before) in self.miners[&netuid].iter().zip(stakes) {
-                let now = u64::from(st::TotalHotkeyAlpha::<Runtime>::get(hotkey, netuid));
-                if now <= before {
-                    continue;
-                }
-                let coldkey = st::Owner::<Runtime>::get(hotkey);
-                taken += u64::from(SubtensorModule::decrease_stake_for_hotkey_and_coldkey_on_subnet(
-                    hotkey,
-                    &coldkey,
+    /// After a block: sell what its epochs paid.
+    pub(crate) fn after_block(&mut self) {
+        let mut taken: BTreeMap<NetUid, u64> = BTreeMap::new();
+        for (netuid, hotkey, coldkey, alpha) in pallet_subtensor::sim_incentive::take() {
+            let netuid = NetUid::from(netuid);
+            let account = |raw: Vec<u8>| AccountId::decode(&mut &raw[..]).expect("encoded by the pallet");
+            *taken.entry(netuid).or_default() +=
+                u64::from(SubtensorModule::decrease_stake_for_hotkey_and_coldkey_on_subnet(
+                    &account(hotkey),
+                    &account(coldkey),
                     netuid,
-                    (now - before).into(),
+                    alpha.into(),
                 ));
-            }
-            if taken > 0 {
-                self.sold_tao += metrics::sell_alpha(netuid, taken, false);
+        }
+        for (netuid, alpha) in taken {
+            if alpha > 0 {
+                self.sold_tao += metrics::sell_alpha(netuid, alpha, false);
             }
         }
     }
@@ -1211,7 +1170,7 @@ pub fn simulate(
     let miners_sell = scenario == Scenario::RootAndMinersSell;
     let root_sells = scenario != Scenario::Hold;
     let (probe, mut cast, mut sellers, mut root) = ext.execute_with(|| {
-        (StakeProbe::new(&netuids), actors.start(), MinerSellers::new(&netuids), RootSellers::default())
+        (StakeProbe::new(&netuids), actors.start(), MinerSellers::default(), RootSellers::default())
     });
     let epoch_index = || netuids.iter().map(|&n| st::SubnetEpochIndex::<Runtime>::get(n)).collect::<Vec<_>>();
     let epochs_at_start = ext.execute_with(epoch_index);
@@ -1229,13 +1188,11 @@ pub fn simulate(
     let mut parent = header.clone();
     let mut done = 0;
     let mut cadence = EpochCadence::default();
+    pallet_subtensor::sim_incentive::record(true);
     while done < total {
         let step = steps.step_at(done, marks, parent.number);
         parent = ext.execute_with(|| {
             let n = u64::from(parent.number) + u64::from(step);
-            if miners_sell {
-                sellers.before_block(n);
-            }
             if root_sells {
                 root.before_block();
             }
@@ -1243,13 +1200,10 @@ pub fn simulate(
                 cadence.before_step(&netuids, step);
             }
             let header = next_step_with(&parent, step, actors.registrations, |n| cast.in_block(n, step));
-            for (netuid, hotkey) in cast.take_new_neurons() {
-                if miners_sell {
-                    sellers.add(netuid, hotkey);
-                }
-            }
             if miners_sell {
-                sellers.after_block(n);
+                sellers.after_block();
+            } else {
+                pallet_subtensor::sim_incentive::take();
             }
             if root_sells {
                 root.after_flush();
@@ -1287,6 +1241,7 @@ pub fn simulate(
             on_checkpoint(&traj);
         }
     }
+    pallet_subtensor::sim_incentive::record(false);
     log::info!(
         "sim [{}]: done; sold for {:.1} TAO by root ({} of {} basket flushes credited), {:.1} TAO by miners",
         scenario.name(),

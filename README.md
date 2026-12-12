@@ -3,7 +3,7 @@
 `dtaostats.json` / `dtaostats.csv` computed by the subtensor runtime itself.
 
 The tool links the runtime of the deployed subtensor release (`node-subtensor-runtime`,
-tag `v498` = spec version 498, enacted on finney at block 9638795) as a native Rust library, loads the live finney state the
+tag `v502` = spec version 502, finney's runtime since block 9695241) as a native Rust library, loads the live finney state the
 way `try-runtime` does, and then:
 
 * **follows the chain**: every finalized block is imported with
@@ -37,32 +37,27 @@ docker compose up -d                  # follows ws://host.docker.internal:9944 (
 docker compose logs -f dtaostats
 ```
 
-That is all it needs. By default the container runs as root, so `./out` (which docker
-creates, owned by root) is writable, and the output files belong to root. To run it
-unprivileged, with the files owned by you:
+That is all it needs: one container, writing `./data/dtaostats.json` and `.csv` (the
+directory comes with the clone). It runs as uid 1000. If the clone belongs to another
+user, run it as that user, so that it may write `./data` and owns the files:
 
 ```sh
-mkdir -p out
 DTAOSTATS_UID=$(id -u) DTAOSTATS_GID=$(id -g) docker compose up -d
 ```
 
-(After a run as root, `./out` belongs to root: `sudo chown -R $(id -u):$(id -g) out`
-first. Until then the log says that the directory is not writable, every block; once it
-is, the files are written again without a restart.)
+(Until `./data` is writable, the log says so every block; once it is, the files are
+written again without a restart.)
 
 Other places for the node:
 
 ```sh
 NODE_URL=ws://10.0.0.5:9944 docker compose up -d                 # a node on the LAN
-NODE_URL=ws://node:9944 docker compose --profile node up -d      # bundled lite node (below)
 ```
 
-The node must accept RPC from the docker bridge: `--rpc-external` (or listening on
-0.0.0.0). A node that listens on 127.0.0.1 only: uncomment `network_mode: host` in
-docker-compose.yml, delete the `extra_hosts` lines below it, and set
-`NODE_URL=ws://127.0.0.1:9944`. It must also allow `--rpc-methods=safe` calls and large
-responses (`--rpc-max-response-size=4096`, as in the bundled node: a full-state page is
-large), and keep state and bodies for recent blocks. An archive node does; a pruned node
+The container does not use host networking: it reaches the host's port 9944 through the
+docker host gateway, so the node must accept RPC from the docker bridge
+(`--rpc-external`, or listening on 0.0.0.0). It must also allow `--rpc-methods=safe`
+calls and large responses (`--rpc-max-response-size=4096`: a full-state page is large), and keep state and bodies for recent blocks. An archive node does; a pruned node
 needs at least the last ~1500 blocks for restarts to catch up instead of refetching.
 
 What dtaostats asks of the node: one full-state fetch at start (3.56 M keys, a 1 GB
@@ -80,11 +75,10 @@ no node disk, and its CPU load stays within the cores it is given (`DTAOSTATS_CP
 
   | what | domains |
   | --- | --- |
-  | base images `rust:1.89-bookworm`, `debian:bookworm-slim` (and `nginx:stable-alpine` for profile `web`) | `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com` |
+  | base images `rust:1.89-bookworm`, `debian:bookworm-slim` | `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com` |
   | Debian packages (clang, libclang-dev, protobuf-compiler, ca-certificates) | `deb.debian.org` |
   | Rust crates | `index.crates.io`, `static.crates.io` |
   | git dependencies: subtensor, its polkadot-sdk fork, substrate-fixed, safe-bigmath, timelock, zstd-sys/-safe (`Cargo.lock` pins every commit) | `github.com` (and `api.github.com`, which cargo asks first and can do without) |
-  | bundled node image (profile `node` only) | `ghcr.io`, `pkg-containers.githubusercontent.com` |
 
   The Rust toolchain comes with the base image (`rust-toolchain.toml` names the same
   1.89), so `static.rust-lang.org` is not needed. To build where even these are closed:
@@ -95,16 +89,6 @@ no node disk, and its CPU load stays within the cores it is given (`DTAOSTATS_CP
   `github.com`). The repository does not carry that tree (it is the whole Substrate source).
 * `docker compose run --rm test` compiles the tests in a container at run time, so it
   needs the build domains too.
-
-### With the bundled lite node (needs internet)
-
-Without a node of your own, the `node` profile starts a subtensor lite node (official
-image, warp sync over p2p) next to dtaostats:
-
-```sh
-NODE_URL=ws://node:9944 docker compose --profile node up -d
-docker compose logs -f dtaostats
-```
 
 ### Resources
 
@@ -128,7 +112,7 @@ machine, budget these on top of the node, or give dtaostats fewer cores.
 
 | after `docker compose up -d` (image built) | |
 | --- | --- |
-| first `./out/dtaostats.json` / `.csv`: current metrics, forecast columns `null` | 3 min (full state fetch, 3.5 M keys) |
+| first `./data/dtaostats.json` / `.csv`: current metrics, forecast columns `null` | 3 min (full state fetch, 3.5 M keys) |
 | 1-day forecast columns | 6 min |
 | 1-week columns | 22 min |
 | all columns (`meta.forecast_complete: true`) | 75 min |
@@ -150,8 +134,6 @@ three scenarios. With the default 30-block steps one simulated block stands for 
   replaced only by the next complete one, so no column goes back to `null`.
   `meta.forecast_next` and the log give the run in flight and its ETA
   (`forecast from #N: 3.00 of 28 days simulated after 9.1 min, done in ~52 min`).
-* The bundled node (official subtensor image, see below) warp-syncs in about 3-5
-  minutes first; with your own node dtaostats starts at once.
 * Restarts: the last complete forecast is saved in the `cache` volume and shown again
   at once if it started at most 1800 blocks (6 h) before the loaded state; the cached state is caught up by importing the missed blocks if it is less than
   1500 blocks old (else fetched again), and current metrics are written right after it
@@ -161,14 +143,12 @@ three scenarios. With the default 30-block steps one simulated block stands for 
 * JSON keys follow the shared schema of this project (SCHEMA.md of dtaostats_python):
   the 37 core keys per subnet by default, all 70 with `DTAOSTATS_JSON_EXTRAS=1`; the CSV
   always has every key.
-* `docker compose --profile web up -d` also serves `./out` with nginx on
-  <http://localhost:8083>.
 * `docker compose run --rm test` runs the test suite (image: the Dockerfile's build
   stage, i.e. the official Rust image plus clang and protoc).
 
 ### One JSON per block
 
-`DTAOSTATS_PER_BLOCK=1` also writes `./out/blocks/<block>.json` (the same document as
+`DTAOSTATS_PER_BLOCK=1` also writes `./data/blocks/<block>.json` (the same document as
 `dtaostats.json`) for every block, keeping the last `DTAOSTATS_ARCHIVE_KEEP` blocks
 (7200 = one day, about 1 GB with the core keys; 0 = keep all). Outside Docker:
 `serve --archive-dir DIR --archive-keep N`.
@@ -232,7 +212,7 @@ Full stack with the frontend (dtaostats_frontend), from the directory holding bo
 
 ```sh
 (cd dtaostats_native && docker compose up -d)
-(cd dtaostats_frontend && DTAOSTATS_DATA_DIR=../dtaostats_native/out docker compose up -d)
+(cd dtaostats_frontend && DTAOSTATS_DATA_DIR=../dtaostats_native/data docker compose up -d)
 # -> http://localhost:8080
 ```
 
@@ -243,36 +223,20 @@ Settings (environment or `.env`):
 
 | variable | default | meaning |
 | --- | --- | --- |
-| `NODE_URL` | `ws://host.docker.internal:9944` (port 9944 of this machine) | node to follow; must keep state and block bodies for recent blocks; `ws://node:9944` with `--profile node` |
+| `NODE_URL` | `ws://host.docker.internal:9944` (port 9944 of this machine) | node to follow; must keep state and block bodies for recent blocks |
 | `DTAOSTATS_HORIZONS` | `1d,7d,28d` | forecast horizons, `none` = no forecast |
 | `DTAOSTATS_FORECAST_STEPS` | empty = `30` | forecast time steps: chain blocks per simulated block (a divisor of 360), or a schedule like `1@1d,30`; `1` = every block, exactly as the chain (about 3× slower) |
 | `DTAOSTATS_FORECAST_EVERY` | `0` | minutes between forecast starts (runs overlap); `0` = back to back, staggered over the jobs |
 | `DTAOSTATS_FORECAST_JOBS` | `0` | forecast runs at a time, 3 cores each; `0` = (cores − 2) / 3, 1 to 4 |
-| `DTAOSTATS_PER_BLOCK` | unset | `1`: also `./out/blocks/<block>.json` for every block |
-| `DTAOSTATS_ARCHIVE_KEEP` | `7200` | blocks kept in `./out/blocks` (`0` = all) |
+| `DTAOSTATS_PER_BLOCK` | unset | `1`: also `./data/blocks/<block>.json` for every block |
+| `DTAOSTATS_ARCHIVE_KEEP` | `7200` | blocks kept in `./data/blocks` (`0` = all) |
 | `DTAOSTATS_JSON_EXTRAS` | `0` | `1`: every per-subnet key in the JSON, not only the core set |
 | `DTAOSTATS_ACTORS` | `oracle,weights` | non-trading actors that keep acting in the forecast (Actors in the forecast); `all` adds registrations, `none` = runtime hooks only |
 | `DTAOSTATS_TAO_USD` | empty (last feed) | TAO/USD price the simulated oracle feeds, in US dollars |
-| `DTAOSTATS_OUT_DIR` | `./out` | where the JSON/CSV are written on the host |
-| `DTAOSTATS_UID` / `DTAOSTATS_GID` | `0` (root) | user the container runs as; the output files belong to it. Set both (`id -u`, `id -g`) to run unprivileged, after `mkdir -p out` |
+| `DTAOSTATS_UID` / `DTAOSTATS_GID` | `1000` | user the container runs as; it must be able to write `./data`, and the output files belong to it (`id -u`, `id -g` for the owner of the clone) |
 | `DTAOSTATS_CPUS` | `0` (no limit) | cores the container may use |
 | `DTAOSTATS_MEM_LIMIT` | `10g` | memory limit of the container (Resources) |
-| `DTAOSTATS_PORT` | `8083` | nginx port (profile `web`) |
-| `SUBTENSOR_TAG` | `v498` | bundled node image tag (profile `node`); keep it equal to the runtime this tool is built against |
 | `RUST_LOG` | `info,...` | log filter (`debug` for the runtime's own logs) |
-
-The node image `ghcr.io/raofoundation/subtensor` is the one subtensor's own CI
-publishes: github.com/opentensor/subtensor redirects to github.com/RaoFoundation/subtensor,
-whose `.github/workflows/docker.yml` with `.github/scripts/resolve-node-image.sh` pushes
-`ghcr.io/raofoundation/subtensor:vNNN` (and `:latest`) for every mainnet release, and whose
-own `docker-compose.yml` runs it (checked at tag v497). The image labels say vendor "Rao
-Foundation", authors operations@bittensor.com.
-
-Node disk: the node keeps 2000 blocks of state and bodies and, with
-`--history-backfill=skip`, downloads no older blocks. Measured: 1.5 GB 20 minutes
-after start, 2.0 GB after 3 hours, 2.3 GB after 4.5 hours (the 2000-block window fills
-in ~7 hours), plus the 0.3 GB image. Budget 10 GB for the node volume and ~1 GB for the dtaostats cache volume (one
-full-state snapshot).
 
 ## Commands
 
@@ -319,6 +283,9 @@ code at the release tag, not a re-implementation. A change in chain logic theref
 no change here: point the build at the new release and every metric and the forecast
 follow it. Measured for 497 → 498: `bump_subtensor.py v498` took 3 min 26 s with no
 code change, and the new build re-executed live v498 blocks with matching state roots.
+498 → 502 needed a change in the script, not in the tool: since v502 the release carries
+polkadot-sdk in its own tree, and the script now points our polkadot-sdk dependencies
+at that copy (4 min 31 s on 32 cores, builds and tests).
 Code here changes only if a release renames a storage item or function this tool reads,
 and then the compiler names each place. (Handling a runtime upgrade while running is a
 separate matter: Runtime upgrades in DESIGN.md.)
@@ -334,13 +301,12 @@ re-applies the patch to each new release and stops if it no longer applies.
 ## Moving to a new subtensor release
 
 ```sh
-python3 scripts/bump_subtensor.py v499
+python3 scripts/bump_subtensor.py v503
 ```
 
 It rewrites the `tag`/`rev` pins in `Cargo.toml`, regenerates the `[patch]` tables in
 `.cargo/config.toml` and seeds `Cargo.lock` from the release's own files, builds, writes
-the new runtime metadata hash, rebuilds and runs the tests. Then rebuild the image and set
-`SUBTENSOR_TAG`. When the chain's spec version no longer matches the embedded runtime, a
+the new runtime metadata hash, rebuilds and runs the tests. Then rebuild the image. When the chain's spec version no longer matches the embedded runtime, a
 running `serve` stops importing, keeps the last output marked stale (`meta.stale`,
 `meta.stale_reason`, `meta.stale_command` with the command above) and turns the
 container unhealthy, without restarting in a loop. Details in DESIGN.md, "Runtime

@@ -11,26 +11,26 @@ publish = false
 # rewrites every `tag`/`rev` below and regenerates .cargo/config.toml from that release.
 # ---------------------------------------------------------------------------------------
 [dependencies]
-node-subtensor-runtime = { git = "https://github.com/opentensor/subtensor", tag = "v498", features = ["std"] }
-pallet-alpha-assets = { git = "https://github.com/opentensor/subtensor", tag = "v498", features = ["std"] }
-pallet-subtensor = { git = "https://github.com/opentensor/subtensor", tag = "v498", features = ["std"] }
-pallet-subtensor-swap = { git = "https://github.com/opentensor/subtensor", tag = "v498", features = ["std"] }
-subtensor-runtime-common = { git = "https://github.com/opentensor/subtensor", tag = "v498", features = ["std"] }
-subtensor-swap-interface = { git = "https://github.com/opentensor/subtensor", tag = "v498", features = ["std"] }
+node-subtensor-runtime = { git = "https://github.com/opentensor/subtensor", tag = "v502", features = ["std"] }
+pallet-alpha-assets = { git = "https://github.com/opentensor/subtensor", tag = "v502", features = ["std"] }
+pallet-subtensor = { git = "https://github.com/opentensor/subtensor", tag = "v502", features = ["std"] }
+pallet-subtensor-swap = { git = "https://github.com/opentensor/subtensor", tag = "v502", features = ["std"] }
+subtensor-runtime-common = { git = "https://github.com/opentensor/subtensor", tag = "v502", features = ["std"] }
+subtensor-swap-interface = { git = "https://github.com/opentensor/subtensor", tag = "v502", features = ["std"] }
 
-frame-remote-externalities = { git = "https://github.com/RaoFoundation/polkadot-sdk.git", rev = "cacb4310f20c7cac83eb3ccd8ed5a5ad4212608a" }
-frame-support = { git = "https://github.com/RaoFoundation/polkadot-sdk.git", rev = "cacb4310f20c7cac83eb3ccd8ed5a5ad4212608a" }
-frame-system = { git = "https://github.com/RaoFoundation/polkadot-sdk.git", rev = "cacb4310f20c7cac83eb3ccd8ed5a5ad4212608a" }
-pallet-aura = { git = "https://github.com/RaoFoundation/polkadot-sdk.git", rev = "cacb4310f20c7cac83eb3ccd8ed5a5ad4212608a" }
-pallet-timestamp = { git = "https://github.com/RaoFoundation/polkadot-sdk.git", rev = "cacb4310f20c7cac83eb3ccd8ed5a5ad4212608a" }
-sp-consensus-aura = { git = "https://github.com/RaoFoundation/polkadot-sdk.git", rev = "cacb4310f20c7cac83eb3ccd8ed5a5ad4212608a" }
-sp-core = { git = "https://github.com/RaoFoundation/polkadot-sdk.git", rev = "cacb4310f20c7cac83eb3ccd8ed5a5ad4212608a" }
-sp-externalities = { git = "https://github.com/RaoFoundation/polkadot-sdk.git", rev = "cacb4310f20c7cac83eb3ccd8ed5a5ad4212608a" }
-sp-io = { git = "https://github.com/RaoFoundation/polkadot-sdk.git", rev = "cacb4310f20c7cac83eb3ccd8ed5a5ad4212608a" }
-sp-runtime = { git = "https://github.com/RaoFoundation/polkadot-sdk.git", rev = "cacb4310f20c7cac83eb3ccd8ed5a5ad4212608a" }
-sp-state-machine = { git = "https://github.com/RaoFoundation/polkadot-sdk.git", rev = "cacb4310f20c7cac83eb3ccd8ed5a5ad4212608a" }
-sp-trie = { git = "https://github.com/RaoFoundation/polkadot-sdk.git", rev = "cacb4310f20c7cac83eb3ccd8ed5a5ad4212608a" }
-substrate-rpc-client = { git = "https://github.com/RaoFoundation/polkadot-sdk.git", rev = "cacb4310f20c7cac83eb3ccd8ed5a5ad4212608a" }
+frame-remote-externalities = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/utils/frame/remote-externalities" }
+frame-support = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/frame/support", default-features = false, features = ["std"] }
+frame-system = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/frame/system", default-features = false, features = ["std"] }
+pallet-aura = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/frame/aura", default-features = false, features = ["std"] }
+pallet-timestamp = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/frame/timestamp", default-features = false, features = ["std"] }
+sp-consensus-aura = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/primitives/consensus/aura", default-features = false, features = ["std"] }
+sp-core = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/primitives/core", default-features = false, features = ["std"] }
+sp-externalities = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/primitives/externalities", default-features = false, features = ["std"] }
+sp-io = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/primitives/io", default-features = false, features = ["std"] }
+sp-runtime = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/primitives/runtime", default-features = false, features = ["std"] }
+sp-state-machine = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/primitives/state-machine", default-features = false, features = ["std"] }
+sp-trie = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/primitives/trie", default-features = false, features = ["std"] }
+substrate-rpc-client = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/utils/frame/rpc/client" }
 
 frame-metadata = { version = "23.0.0", features = ["current"] }
 merkleized-metadata = "0.5.0"

@@ -16,8 +16,8 @@ set -eu
 
 # --- pins (SUBTENSOR_* written by scripts/bump_subtensor.py) ---
 SUBTENSOR_URL=https://github.com/opentensor/subtensor
-SUBTENSOR_TAG=v498
-SUBTENSOR_COMMIT=24df82f16984c684f0380344c27c3715995cb1dd
+SUBTENSOR_TAG=v502
+SUBTENSOR_COMMIT=5bc718c48d93444b17787504affebda7999fd53a
 SAFE_BIGMATH_URL=https://github.com/sam0x17/safe-bigmath
 SAFE_BIGMATH_COMMIT=c37eadb7bfafea2ba4d5bf23d58beb4fcd12825b
 
