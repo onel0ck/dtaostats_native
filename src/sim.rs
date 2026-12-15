@@ -843,12 +843,16 @@ impl MinerSellers {
         for (netuid, hotkey, coldkey, alpha) in pallet_subtensor::sim_incentive::take() {
             let netuid = NetUid::from(netuid);
             let account = |raw: Vec<u8>| AccountId::decode(&mut &raw[..]).expect("encoded by the pallet");
+            let (hotkey, coldkey) = (account(hotkey), account(coldkey));
+            // A position shared with other stakers can be quoted a rao under its credit, and
+            // the pallet takes nothing at all when asked for more than the quote.
+            let held = SubtensorModule::get_stake_for_hotkey_and_coldkey_on_subnet(&hotkey, &coldkey, netuid);
             *taken.entry(netuid).or_default() +=
                 u64::from(SubtensorModule::decrease_stake_for_hotkey_and_coldkey_on_subnet(
-                    &account(hotkey),
-                    &account(coldkey),
+                    &hotkey,
+                    &coldkey,
                     netuid,
-                    alpha.into(),
+                    held.min(alpha.into()),
                 ));
         }
         for (netuid, alpha) in taken {

@@ -3,7 +3,7 @@
 `dtaostats.json` / `dtaostats.csv` computed by the subtensor runtime itself.
 
 The tool links the runtime of the deployed subtensor release (`node-subtensor-runtime`,
-tag `v502` = spec version 502, finney's runtime since block 9695241) as a native Rust library, loads the live finney state the
+tag `v506` = spec version 506, finney's runtime since block 9729426) as a native Rust library, loads the live finney state the
 way `try-runtime` does, and then:
 
 * **follows the chain**: every finalized block is imported with
@@ -285,7 +285,9 @@ follow it. Measured for 497 → 498: `bump_subtensor.py v498` took 3 min 26 s wi
 code change, and the new build re-executed live v498 blocks with matching state roots.
 498 → 502 needed a change in the script, not in the tool: since v502 the release carries
 polkadot-sdk in its own tree, and the script now points our polkadot-sdk dependencies
-at that copy (4 min 31 s on 32 cores, builds and tests).
+at that copy (4 min 31 s on 32 cores, builds and tests). 502 → 505 needed the step patch
+refreshed, because the release moved the price average's weight into a function of its own
+(8 min with a cold cache and the toolchain install).
 Code here changes only if a release renames a storage item or function this tool reads,
 and then the compiler names each place. (Handling a runtime upgrade while running is a
 separate matter: Runtime upgrades in DESIGN.md.)

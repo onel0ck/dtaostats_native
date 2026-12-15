@@ -778,6 +778,33 @@ runtime, whose new authority ids do not support it. Both patches in `patches/` a
 unchanged, and no code of the tool changed for the new runtime. The v502 build followed
 the live chain from a v502 lite node with every imported block's state root matching.
 
+#### 502 → 506
+
+v505 was tagged on 14 December and v506 a day later; v506 only raises `spec_version`.
+Finney runs 506 since block 9729426. v505 stops lowering
+a subnet's share of the TAO emission by its miner burn
+(`scale_price_shares_by_miner_burn` is gone), which moves the forecast of many subnets;
+nothing had to be changed here for that, the rule is the runtime's. One hunk of
+`patches/pallet-subtensor-step.patch` no longer applied: the weight of the slow price
+average moved into `moving_price_step`, which the new lending pallet also calls. The
+patch now compounds the weight in `update_moving_price`, so lending is untouched.
+
+Before finney switched, the v505 build executed one block on the state of block 9728508
+(read from a lite node). TAO injected, chain buy and alpha injected agree with the Python
+backend's v505 rule to 1.0, 0.98 and 3.23 rao on all 135 subnets.
+
+The same version caps a miner's sale at the quoted value of its position: a position
+shared with other stakers can be quoted a rao under what was credited, and the pallet then
+takes nothing at all. (native#2 describes the same case.)
+
+The 28-day forecasts of the two backends from that block agree on `yield_4wpct` to 0.011
+points in the median (p90 0.081). The largest difference, sn74 (-3.5 here, +11.6 there), is
+an ownership change that the runtime makes inside the forecast: a subnet older than a year
+passes to the hotkey whose lock conviction exceeds 18 % of the eligible alpha
+(`change_subnet_owner_if_needed`). sn74's challenger holds 17.4 % and matures past 18 %
+about three days later; from then on uid 0 is no longer an owner key, so its incentive is
+paid out and, in the miner scenario, sold. The Python backend does not model that rule.
+
 ## Accuracy
 
 ### Time steps against per-block

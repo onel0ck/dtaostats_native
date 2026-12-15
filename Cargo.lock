@@ -2670,9 +2670,9 @@ dependencies = [
 
 [[package]]
 name = "ecdsa"
-version = "0.17.0"
+version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
+checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
 dependencies = [
  "der 0.8.3",
  "digest 0.11.3",
@@ -6432,6 +6432,8 @@ dependencies = [
  "pallet-hashed-accounts",
  "pallet-hotfix-sufficients",
  "pallet-insecure-randomness-collective-flip",
+ "pallet-lending",
+ "pallet-lending-runtime-api",
  "pallet-limit-orders",
  "pallet-multisig",
  "pallet-nomination-pools",
@@ -6770,7 +6772,7 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d17b851e6b3e378ab4ecb07fa2ed23f4d15f075735f8fec9fa1e7bdce5f8301f"
 dependencies = [
- "ecdsa 0.17.0",
+ "ecdsa 0.17.1",
  "elliptic-curve 0.14.3",
  "fiat-crypto 0.3.0",
  "primefield",
@@ -7322,6 +7324,38 @@ dependencies = [
  "polkadot-sdk-frame",
  "safe-mix",
  "scale-info",
+]
+
+[[package]]
+name = "pallet-lending"
+version = "0.1.0"
+dependencies = [
+ "frame-benchmarking",
+ "frame-support",
+ "frame-system",
+ "log",
+ "pallet-subtensor",
+ "pallet-subtensor-swap",
+ "parity-scale-codec",
+ "scale-info",
+ "sp-core",
+ "sp-runtime",
+ "substrate-fixed",
+ "subtensor-macros",
+ "subtensor-runtime-common",
+ "subtensor-swap-interface",
+]
+
+[[package]]
+name = "pallet-lending-runtime-api"
+version = "0.1.0"
+dependencies = [
+ "pallet-lending",
+ "parity-scale-codec",
+ "sp-api",
+ "sp-runtime",
+ "sp-std",
+ "subtensor-runtime-common",
 ]
 
 [[package]]
@@ -9900,6 +9934,7 @@ dependencies = [
  "sp-wasm-interface",
  "thiserror 1.0.69",
  "wasm-instrument",
+ "wasmparser 0.244.0",
 ]
 
 [[package]]
@@ -11662,8 +11697,8 @@ dependencies = [
  "console",
  "filetime",
  "jobserver",
- "parity-wasm",
  "polkavm-linker",
+ "sc-executor-common",
  "shlex",
  "sp-maybe-compressed-blob",
  "strum 0.26.3",
