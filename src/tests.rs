@@ -19,7 +19,7 @@ use subtensor_runtime_common::{AccountId, AlphaBalance, NetUid, NetUidStorageInd
 
 use crate::{
     flat::{self, FlatExt, State},
-    metrics, report,
+    follow, metrics, report,
     sim,
 };
 
@@ -97,7 +97,7 @@ fn metrics_on_a_fresh_subnet() {
     // Selling everything held leaves less TAO and a lower price.
     assert!(n.tao_locked < n.tao_in && n.low_price < n.spot);
     // Alpha is conserved: nothing was burned on a fresh subnet beyond the counter.
-    let burned = (n.alpha_out - n.alpha_held()).max(0.0);
+    let burned = (n.alpha_out - n.alpha_held() - n.alpha_pending).max(0.0);
     assert!((burned - n.alpha_burned_counter).abs() < 1e-6, "{burned} vs {}", n.alpha_burned_counter);
     assert!(n.eq_price.is_finite() && n.eq_price > 0.0);
     assert_eq!(n.dereg_rank, None, "a new subnet is immune");
@@ -639,6 +639,18 @@ fn json_has_the_python_backend_layout() {
     let header = csv.lines().next().unwrap();
     assert!(header.contains(",yield_per_day%,") && header.ends_with(",net_yield_per_3d_no_root_sell%"), "{header}");
     assert!(!header.contains("yield_per_week%") && !header.contains("yield_4wpct"), "{header}");
+}
+
+/// A newer release that did not reproduce is not tried again by this build; another one is.
+#[test]
+fn a_refused_release_is_remembered() {
+    let dir = std::env::temp_dir().join(format!("dtaostats-refused-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!follow::refused(&dir, 900));
+    follow::refuse(&dir, 900);
+    assert!(follow::refused(&dir, 900));
+    assert!(!follow::refused(&dir, 901));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

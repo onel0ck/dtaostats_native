@@ -3,7 +3,9 @@
 
 A JSON-RPC proxy (WebSocket and HTTP, like the node) in front of a node. After
 `--after` seconds it answers every `state_getRuntimeVersion` with `--spec` as the spec
-version, as the chain would after a runtime upgrade; everything else passes through.
+version, as the chain would after a runtime upgrade, and 15 s later shows it in
+`System::LastRuntimeUpgrade`, as the first block of the new release would. Everything
+else passes through.
 
     pip install aiohttp
     python3 scripts/upgrade_drill.py --node 127.0.0.1:9944 --listen 9955 --after 300
@@ -23,6 +25,11 @@ import time
 from aiohttp import ClientSession, WSMsgType, web
 
 
+# twox128("System") ++ twox128("LastRuntimeUpgrade")
+LAST_RUNTIME_UPGRADE = "0x26aa394eea5630e07c48ae0c9558cef7f9cce9c888469bb1a0dceaa129672ef8"
+FIRST_BLOCK = 15  # seconds from the switch to the first block of the new release
+
+
 class Drill:
     def __init__(self, node: str, after: float, spec: int):
         self.node, self.after, self.spec = node, after, spec
@@ -40,6 +47,11 @@ class Drill:
             if self.switched() and method == "state_getRuntimeVersion" and isinstance(result, dict):
                 result["specVersion"] = self.spec
                 changed = True
+            if (time.monotonic() - self.t0 >= self.after + FIRST_BLOCK
+                    and method == "state_getStorage:" + LAST_RUNTIME_UPGRADE and isinstance(result, str)):
+                # SCALE: compact spec version (two bytes for 64..16383), then the spec name
+                item["result"] = "0x" + (self.spec << 2 | 1).to_bytes(2, "little").hex() + result[6:]
+                changed = True
         return json.dumps(data) if changed else text
 
     @staticmethod
@@ -48,6 +60,8 @@ class Drill:
         for item in data if isinstance(data, list) else [data]:
             if "id" in item and "method" in item:
                 methods[item["id"]] = item["method"]
+                if item["method"] == "state_getStorage":
+                    methods[item["id"]] += ":" + item["params"][0]
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         if request.headers.get("Upgrade", "").lower() == "websocket":

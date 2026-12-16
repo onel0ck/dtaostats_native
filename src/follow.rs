@@ -13,8 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use codec::Decode;
-use node_subtensor_runtime::{Block, Executive, Header, UncheckedExtrinsic, VERSION};
+use codec::{Decode, Encode};
+use node_subtensor_runtime::{Block, Executive, Header, Runtime, UncheckedExtrinsic, VERSION};
 use serde::Deserialize;
 use sp_core::{Bytes, H256};
 use sp_runtime::DigestItem;
@@ -37,6 +37,10 @@ struct RpcBlock {
     extrinsics: Vec<Bytes>,
 }
 
+/// How the error for an extrinsic the embedded runtime cannot decode starts (the node
+/// answered, so asking again does not help).
+const UNDECODABLE: &str = "undecodable extrinsic in block";
+
 /// Fetch block `hash` in the form the runtime imports it: the author's seal is not part
 /// of what the runtime computes, so it is removed from the digest (as the node does).
 pub async fn fetch_block(client: &WsClient, hash: H256) -> Result<Block, String> {
@@ -50,7 +54,7 @@ pub async fn fetch_block(client: &WsClient, hash: H256) -> Result<Block, String>
         .block
         .extrinsics
         .iter()
-        .map(|x| UncheckedExtrinsic::decode(&mut &x[..]).map_err(|e| e.to_string()))
+        .map(|x| UncheckedExtrinsic::decode(&mut &x[..]).map_err(|e| format!("{UNDECODABLE} {hash:?}: {e}")))
         .collect::<Result<_, _>>()?;
     Ok(Block { header, extrinsics })
 }
@@ -92,6 +96,20 @@ async fn spec_version_at(client: &WsClient, hash: H256) -> Result<u64, String> {
     Ok(v["specVersion"].as_u64().unwrap_or_default())
 }
 
+/// Whether a block of release `spec` has run by `hash`. The first one runs the release's
+/// storage migrations (and notes it in `System::LastRuntimeUpgrade`); this build does not
+/// have them, so a trial starts from the state after that block.
+async fn migrated(client: &WsClient, hash: H256, spec: u64) -> Result<bool, String> {
+    let key = Bytes(frame_system::LastRuntimeUpgrade::<Runtime>::hashed_key().to_vec());
+    let value: Option<Bytes> =
+        client.request("state_getStorage", rpc_params![key, hash]).await.map_err(|e| e.to_string())?;
+    let last = value
+        .map(|v| frame_system::LastRuntimeUpgradeInfo::decode(&mut &v[..]))
+        .transpose()
+        .map_err(|e| format!("System::LastRuntimeUpgrade: {e}"))?;
+    Ok(last.is_some_and(|l| u64::from(l.spec_version.0) == spec))
+}
+
 /// Why following stopped: the node did not answer (retry), a block did not reproduce
 /// (stop), or the chain moved to a runtime this build does not embed (freeze the output
 /// until the tool is rebuilt).
@@ -115,7 +133,9 @@ async fn import_range(client: &WsClient, ext: &mut Ext, to: u32) -> Result<H256,
     let mut last = H256::zero();
     for number in ext.header.number + 1..=to {
         let hash = block_hash(client, number).await.map_err(Failure::Rpc)?;
-        let block = fetch_block(client, hash).await.map_err(Failure::Rpc)?;
+        let block = fetch_block(client, hash).await.map_err(|e| {
+            if e.starts_with(UNDECODABLE) { Failure::Fatal(e) } else { Failure::Rpc(e) }
+        })?;
         let (txs, t) = (block.extrinsics.len(), Instant::now());
         import(ext, block).map_err(Failure::Fatal)?;
         log::info!("imported #{number} ({txs} extrinsics) in {:.0?}, state root matches", t.elapsed());
@@ -376,8 +396,15 @@ async fn initial_state(state: &StateArgs, head: u32) -> Result<Ext, String> {
     if state.snapshot.is_none() && state.pairs.is_none() && state.at.is_none() {
         if let Some((n, path)) = newest_full_snapshot(&state.cache_dir) {
             if n <= head && head - n <= MAX_CATCH_UP {
-                log::info!("resuming from cached state at #{n}, {} blocks behind", head - n);
-                return Ok(chain::load(&StateArgs { snapshot: Some(path), ..full }).await?.0);
+                let mut ext = chain::load(&StateArgs { snapshot: Some(path), ..full.clone() }).await?.0;
+                // A state from before a runtime upgrade cannot be caught up (follow_round).
+                // It says itself which release ran last; a lite node has forgotten.
+                let ran = ext.execute_with(frame_system::LastRuntimeUpgrade::<Runtime>::get);
+                if ran.is_some_and(|l| u64::from(l.spec_version.0) == chain::native_spec()) {
+                    log::info!("resuming from cached state at #{n}, {} blocks behind", head - n);
+                    return Ok(ext);
+                }
+                log::info!("the cached state at #{n} is from another release: not used");
             }
         }
     }
@@ -406,16 +433,117 @@ enum Started {
     Upgrade(u64),
 }
 
+/// Blocks a newer release must reproduce with the embedded code before anything computed
+/// with it is published. Every block runs the whole coinbase, and about one block in three
+/// an epoch.
+const TRIAL_BLOCKS: u32 = 10;
+
+/// Try to follow the newer release at `hash` with the embedded code: most releases change
+/// nothing that a block's state shows. Only the spec version and the metadata hash are
+/// taken from the chain. Not tried when the transaction format changed.
+/// `Ok(false)`: not possible.
+async fn adopt(client: &WsClient, hash: H256, spec: u64) -> Result<bool, String> {
+    let version: serde_json::Value =
+        client.request("state_getRuntimeVersion", rpc_params![hash]).await.map_err(|e| e.to_string())?;
+    if spec < u64::from(VERSION.spec_version)
+        || version["transactionVersion"].as_u64() != Some(VERSION.transaction_version.into())
+        || version["specName"].as_str() != Some(&VERSION.spec_name)
+    {
+        return Ok(false);
+    }
+    let answer: Bytes = client
+        .request("state_call", rpc_params!["Metadata_metadata_at_version", Bytes(15u32.encode()), hash])
+        .await
+        .map_err(|e| format!("metadata of the new release: {e}"))?;
+    let metadata = Option::<Vec<u8>>::decode(&mut &answer[..])
+        .map_err(|e| e.to_string())?
+        .ok_or("the new release has no metadata V15")?;
+    let spec = u32::try_from(spec).map_err(|e| e.to_string())?;
+    chain::adopt(spec, crate::metadata_hash::digest(&metadata, spec)?);
+    Ok(true)
+}
+
+/// Import [`TRIAL_BLOCKS`] blocks on a release adopted on trial.
+async fn trial(client: &WsClient, ext: &mut Ext) -> Result<(), Failure> {
+    let until = ext.header.number + TRIAL_BLOCKS;
+    while ext.header.number < until {
+        if follow_round(client, ext).await?.is_none() {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    }
+    Ok(())
+}
+
+/// The newer release that did not reproduce with the embedded code, kept in the cache
+/// directory so that a restart does not try it again (a build of another release does).
+fn refusal(cache_dir: &std::path::Path, spec: u64) -> (PathBuf, String) {
+    (cache_dir.join("refused_spec"), format!("{} {spec}", VERSION.spec_version))
+}
+
+pub(crate) fn refused(cache_dir: &std::path::Path, spec: u64) -> bool {
+    let (path, line) = refusal(cache_dir, spec);
+    std::fs::read_to_string(path).is_ok_and(|s| s.trim() == line)
+}
+
+pub(crate) fn refuse(cache_dir: &std::path::Path, spec: u64) {
+    let (path, line) = refusal(cache_dir, spec);
+    let saved = std::fs::create_dir_all(cache_dir).and_then(|()| std::fs::write(&path, line));
+    if let Err(e) = saved {
+        log::warn!("cannot write {}: {e}", path.display());
+    }
+}
+
+/// Start this process over (same pid and arguments). The spec version in force belongs to
+/// the whole process, and forecasts of the release before may still be running in it.
+fn restart() -> String {
+    use std::os::unix::process::CommandExt;
+    let error = std::env::current_exe()
+        .map(|exe| std::process::Command::new(exe).args(std::env::args_os().skip(1)).exec());
+    format!("cannot start over after a runtime upgrade: {error:?}")
+}
+
 /// Wait for a synced node and load the state to follow from.
-async fn start(state: &StateArgs) -> Result<Started, String> {
+async fn start(state: &StateArgs, out: &std::path::Path) -> Result<Started, String> {
+    chain::disown();
     let client = connect(&state.rpc).await;
     wait_synced(&client).await?;
     let (hash, head) = chain::resolve_block(&client, None).await?;
     let spec = spec_version_at(&client, hash).await?;
     if spec != chain::native_spec() {
-        return Ok(Started::Upgrade(spec));
+        if refused(&state.cache_dir, spec) {
+            return Ok(Started::Upgrade(spec));
+        }
+        let adopted = adopt(&client, hash, spec).await.map_err(|e| format!("{}: {e}", chain::spec_mismatch(spec)))?;
+        if !adopted {
+            return Ok(Started::Upgrade(spec));
+        }
+        let reason = format!("{}: checking that it reproduces the chain", chain::spec_mismatch(spec));
+        log::warn!("{reason} ({TRIAL_BLOCKS} blocks before the next output)");
+        if let Err(e) = report::mark_stale(out, &reason, &chain::bump_command(spec)) {
+            log::warn!("cannot mark the output stale ({e})");
+        }
+        while !migrated(&client, chain::resolve_block(&client, None).await?.0, spec).await? {
+            log::info!("waiting for the first block of spec_version {spec}");
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
     }
-    let ext = initial_state(state, head).await?;
+    let mut ext = initial_state(state, head).await?;
+    if chain::adopted() {
+        match trial(&client, &mut ext).await {
+            Ok(()) => log::warn!(
+                "{}, and every state root matched over {TRIAL_BLOCKS} blocks: following it until one differs",
+                chain::spec_mismatch(spec)
+            ),
+            Err(Failure::Rpc(e)) => return Err(e),
+            Err(Failure::Upgrade(newer)) => return Err(format!("the chain moved on to spec_version {newer}")),
+            Err(Failure::Fatal(e)) => {
+                log::error!("{}: {e}", chain::spec_mismatch(spec));
+                chain::disown();
+                refuse(&state.cache_dir, spec);
+                return Ok(Started::Upgrade(spec));
+            }
+        }
+    }
     Ok(Started::Ready(client, Box::new(ext)))
 }
 
@@ -448,9 +576,9 @@ async fn follow_round(client: &WsClient, ext: &mut Ext) -> Result<Option<H256>, 
 /// The chain runs a runtime this build does not embed: keep the last output, marked
 /// stale, and wait. Nothing is reloaded or rewritten (a restart would only republish
 /// old numbers), the health check fails, and a reminder with the command to run is
-/// logged every 10 minutes. Returns if the node reports the embedded runtime again
-/// (for example after `DTAOSTATS_RPC` was pointed at another chain).
+/// logged every 10 minutes. Returns when the node reports another runtime.
 async fn stay_stale(rpc: &str, out: &std::path::Path, mut spec: u64) {
+    let stale_for = spec;
     let reason = chain::spec_mismatch(spec);
     let command = chain::bump_command(spec);
     match report::mark_stale(out, &reason, &command) {
@@ -470,8 +598,8 @@ async fn stay_stale(rpc: &str, out: &std::path::Path, mut spec: u64) {
                 spec = now;
             }
         }
-        if spec == chain::native_spec() {
-            log::info!("the node runs spec_version {spec} again: resuming");
+        if spec != stale_for {
+            log::info!("the node runs spec_version {spec} now: resuming");
             return;
         }
         if last_log.elapsed() >= Duration::from_secs(600) {
@@ -494,7 +622,7 @@ fn publish(ext: &mut Ext, block_hash: H256, slot: &Mutex<ForecastSlot>, output: 
     let slot = slot.lock().expect("not poisoned");
     let meta = report::Meta {
         block_hash: format!("{block_hash:?}"),
-        spec_version: VERSION.spec_version,
+        spec_version: chain::native_spec() as u32,
         forecast_runs: slot.runs.values().cloned().collect(),
         json_extras: output.json_extras,
         horizons: slot.horizons.clone(),
@@ -542,7 +670,7 @@ pub async fn serve(
     loop {
         let mut wait = Duration::from_secs(2);
         let started = loop {
-            match start(&state).await {
+            match start(&state, &output.dir).await {
                 Ok(started) => break started,
                 Err(e) => {
                     log::warn!("startup failed ({e}), retrying in {wait:?}");
@@ -554,7 +682,11 @@ pub async fn serve(
         let spec = match started {
             Started::Upgrade(spec) => spec,
             Started::Ready(client, ext) => {
-                follow(&state, client, *ext, &output, &horizons, &schedule).await?
+                let spec = follow(&state, client, *ext, &output, &horizons, &schedule).await?;
+                if spec == chain::native_spec() {
+                    refuse(&state.cache_dir, spec); // followed on trial until a block did not reproduce
+                }
+                return Err(restart()); // `start` tries a newer release, or stays stale
             }
         };
         stay_stale(&state.rpc, &output.dir, spec).await;
@@ -652,6 +784,10 @@ async fn follow(
                 }
             }
             Err(Failure::Upgrade(spec)) => return Ok(spec),
+            Err(Failure::Fatal(e)) if chain::adopted() => {
+                log::error!("{}: {e}", chain::spec_mismatch(chain::native_spec()));
+                return Ok(chain::native_spec());
+            }
             Err(Failure::Fatal(e)) => return Err(e),
             Err(Failure::Rpc(e)) => {
                 log::warn!("node: {e}; retrying in {wait:?}");

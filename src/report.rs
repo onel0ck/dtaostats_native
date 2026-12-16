@@ -187,7 +187,7 @@ const TAKEOVER_BUDGET: f64 = 3000.0;
 fn choices() -> Value {
     json!({
         "root_sell": 1.0,
-        "alpha_held": "with-pending",
+        "alpha_held": "staked-only",
         "alpha_burned": "conservation",
         "yield_base": "dividend-stake",
         "takeover_tao": TAKEOVER_BUDGET,
@@ -382,6 +382,9 @@ pub fn dtaostats_json(s: &Snapshot, forecast: Option<&Forecast>, meta: &Meta) ->
             "generator": concat!("dtaostats-native ", env!("CARGO_PKG_VERSION")),
             "block_hash": meta.block_hash,
             "spec_version": meta.spec_version,
+            // differs from spec_version while a newer release is followed with the embedded
+            // code (every block's state root matched so far; DESIGN.md, Runtime upgrades)
+            "embedded_spec_version": node_subtensor_runtime::VERSION.spec_version,
             // the forecast's time steps: chain blocks per simulated block, "1@1d,10@7d,30"
             // = every block for a day, 10-block steps to day 7, then 30 (DESIGN.md, Time steps)
             "forecast_steps": forecast.map(|f| f.steps.clone()),

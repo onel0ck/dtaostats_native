@@ -5,6 +5,9 @@
 #   vendor/subtensor     subtensor release (the runtime); patches/pallet-subtensor-step.patch
 #                        adds the forecast's time step: block emission, price moving
 #                        averages and Null epoch cap of a block standing for K (1 = unchanged)
+#                        patches/runtime-spec-in-force.patch: the spec version and
+#                        metadata hash the runtime answers with can be set (a newer
+#                        release followed with this code; unset = its own)
 #   vendor/safe-bigmath  the swap's fixed-point pow; patches/safe-bigmath-ln2-cache.patch
 #                        computes ln 2 once per precision and memoizes results (bit-identical)
 #
@@ -24,24 +27,24 @@ SAFE_BIGMATH_COMMIT=c37eadb7bfafea2ba4d5bf23d58beb4fcd12825b
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$ROOT/vendor"
 
-checkout() { # name url commit patch
-    dir="$ROOT/vendor/$1"
-    patch="$ROOT/patches/$4"
-    want="$3 $(sha256sum "$patch" | cut -d' ' -f1)"
+checkout() { # name url commit patch...
+    dir="$ROOT/vendor/$1" name=$1 url=$2 commit=$3
+    shift 3
+    want="$commit $(cd "$ROOT/patches" && cat "$@" | sha256sum | cut -d' ' -f1)"
     if [ -f "$dir/.dtaostats-vendored" ] && [ "$(cat "$dir/.dtaostats-vendored")" = "$want" ]; then
-        echo "vendor/$1: $3 with $4 (unchanged)"
+        echo "vendor/$name: $commit with $* (unchanged)"
         return
     fi
     rm -rf "$dir"
     git init -q "$dir"
-    git -C "$dir" fetch -q --depth 1 "$2" "$3"
+    git -C "$dir" fetch -q --depth 1 "$url" "$commit"
     git -C "$dir" -c advice.detachedHead=false checkout -q FETCH_HEAD
-    [ "$(git -C "$dir" rev-parse HEAD)" = "$3" ] || { echo "vendor/$1: fetched the wrong commit" >&2; exit 1; }
-    git -C "$dir" apply "$patch"
+    [ "$(git -C "$dir" rev-parse HEAD)" = "$commit" ] || { echo "vendor/$name: fetched the wrong commit" >&2; exit 1; }
+    for patch in "$@"; do git -C "$dir" apply "$ROOT/patches/$patch"; done
     rm -rf "$dir/.git"
     echo "$want" > "$dir/.dtaostats-vendored"
-    echo "vendor/$1: $3 with $4"
+    echo "vendor/$name: $commit with $*"
 }
 
-checkout subtensor "$SUBTENSOR_URL" "$SUBTENSOR_COMMIT" pallet-subtensor-step.patch
+checkout subtensor "$SUBTENSOR_URL" "$SUBTENSOR_COMMIT" pallet-subtensor-step.patch runtime-spec-in-force.patch
 checkout safe-bigmath "$SAFE_BIGMATH_URL" "$SAFE_BIGMATH_COMMIT" safe-bigmath-ln2-cache.patch

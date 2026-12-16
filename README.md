@@ -292,9 +292,10 @@ Code here changes only if a release renames a storage item or function this tool
 and then the compiler names each place. (Handling a runtime upgrade while running is a
 separate matter: Runtime upgrades in DESIGN.md.)
 
-Two small patches are applied to the release at build time (`patches/`, DESIGN.md
+Three small patches are applied to the release at build time (`patches/`, DESIGN.md
 "Patched dependencies"): the forecast's time step (block emission, price moving
-averages and epoch cap of a block that stands for several), and a cache in the swap's
+averages and epoch cap of a block that stands for several), the spec version a newer
+release is tried under, and a cache in the swap's
 power function. With step 1 the patched runtime is the release bit for bit: the patched
 build re-executes live finney blocks with every state root matching, and its 1-day
 forecast at `--steps 1` is byte-identical to the unpatched build's. `bump_subtensor.py`
@@ -308,8 +309,12 @@ python3 scripts/bump_subtensor.py v503
 
 It rewrites the `tag`/`rev` pins in `Cargo.toml`, regenerates the `[patch]` tables in
 `.cargo/config.toml` and seeds `Cargo.lock` from the release's own files, builds, writes
-the new runtime metadata hash, rebuilds and runs the tests. Then rebuild the image. When the chain's spec version no longer matches the embedded runtime, a
-running `serve` stops importing, keeps the last output marked stale (`meta.stale`,
+the new runtime metadata hash, rebuilds and runs the tests. Then rebuild the image.
+
+Until you do, a running `serve` tries the new release with the embedded code: ten blocks
+must reproduce the chain's state root before it writes again, and it follows only as long
+as every block does (`meta.embedded_spec_version` then differs from `meta.spec_version`).
+If a block differs, it stops importing, keeps the last output marked stale (`meta.stale`,
 `meta.stale_reason`, `meta.stale_command` with the command above) and turns the
 container unhealthy, without restarting in a loop. Details in DESIGN.md, "Runtime
 upgrades". Finney moved from 497 to 498 at block 9638795 (2026-12-03): the previous build
@@ -334,7 +339,7 @@ scripts/backtest_compare.py backtest against the real chain (DESIGN.md, Accuracy
 scripts/upgrade_drill.py    proxy that fakes a runtime upgrade (DESIGN.md)
 scripts/vendor_patched.sh   pinned subtensor + safe-bigmath checkouts with patches/ applied
 scripts/forecast_diff.py    forecast columns of two dtaostats.json, per subnet (accuracy tables)
-patches/                    the two dependency patches (DESIGN.md, Patched dependencies)
+patches/                    the dependency patches (DESIGN.md, Patched dependencies)
 ```
 
 ## License

@@ -4,13 +4,17 @@
 //! behind `try-runtime`) and can be cached in a snapshot file, so repeated runs at the
 //! same block do not touch the node at all.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::Ordering,
+};
 
 use frame_remote_externalities::{
     Builder, Mode, OfflineConfig, OnlineConfig, RemoteExternalities, SnapshotConfig,
 };
 use frame_support::traits::StorageInfoTrait;
-use node_subtensor_runtime::{AllPalletsWithSystem, Block, Header, Runtime, VERSION};
+use frame_metadata_hash_extension::HASH_IN_FORCE;
+use node_subtensor_runtime::{AllPalletsWithSystem, Block, Header, Runtime, SPEC_IN_FORCE, VERSION};
 use sp_core::H256;
 use substrate_rpc_client::{ClientT, WsClient, rpc_params, ws_client};
 
@@ -304,12 +308,35 @@ pub fn check_spec_version(on_chain: u64) -> Result<(), String> {
     }
 }
 
+/// The spec version followed: the embedded one, or a newer one adopted on trial.
 pub fn native_spec() -> u64 {
-    VERSION.spec_version as u64
+    match SPEC_IN_FORCE.load(Ordering::Relaxed) {
+        0 => VERSION.spec_version as u64,
+        spec => spec as u64,
+    }
+}
+
+/// Whether a newer release than the embedded one is being followed.
+pub fn adopted() -> bool {
+    SPEC_IN_FORCE.load(Ordering::Relaxed) != 0
+}
+
+/// Answer as release `spec` with the embedded code: its spec version and the metadata
+/// hash its wallets sign. The caller then has every block's state root to judge by.
+pub fn adopt(spec: u32, metadata_hash: [u8; 32]) {
+    for (word, bytes) in HASH_IN_FORCE.iter().zip(metadata_hash.chunks_exact(8)) {
+        word.store(u64::from_be_bytes(bytes.try_into().expect("8 bytes")), Ordering::Relaxed);
+    }
+    SPEC_IN_FORCE.store(spec, Ordering::Relaxed);
+}
+
+/// Back to the embedded release.
+pub fn disown() {
+    adopt(0, [0; 32]);
 }
 
 pub fn spec_mismatch(on_chain: u64) -> String {
-    format!("chain runs spec_version {on_chain}, this build embeds {}", native_spec())
+    format!("chain runs spec_version {on_chain}, this build embeds {}", VERSION.spec_version)
 }
 
 /// What an operator runs to follow a new runtime.

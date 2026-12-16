@@ -2612,6 +2612,7 @@ dependencies = [
  "clap",
  "env_logger 0.11.9",
  "frame-metadata",
+ "frame-metadata-hash-extension",
  "frame-remote-externalities",
  "frame-support",
  "frame-system",

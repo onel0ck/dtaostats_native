@@ -91,8 +91,10 @@ pub struct Subnet {
 }
 
 impl Subnet {
+    /// The chain's own total plus the protocol's alpha. Alpha that the next epochs will
+    /// stake is in `alpha_pending`, apart (the forecast stakes it when the runtime does).
     pub fn alpha_held(&self) -> f64 {
-        self.alpha_staked + self.alpha_protocol + self.alpha_pending
+        self.alpha_staked + self.alpha_protocol
     }
     /// Share of the alpha emission that never reaches a holder.
     pub fn burn_fraction(&self) -> f64 {
@@ -345,7 +347,7 @@ fn subnet(netuid: NetUid, cx: &Context) -> Subnet {
     let staked = u64::from(st::TotalAlphaStaked::<Runtime>::get(netuid));
     let protocol = u64::from(st::SubnetProtocolAlpha::<Runtime>::get(netuid));
     let pending = pending_alpha(netuid, cx.queued.get(&netuid).copied().unwrap_or_default());
-    let held = staked + protocol + pending;
+    let held = staked + protocol;
 
     // Protocol alpha is never sold.
     let (tao_locked, low_price) = dump(netuid, held - protocol);

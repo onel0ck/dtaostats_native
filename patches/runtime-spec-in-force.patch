@@ -1,0 +1,60 @@
+diff --git a/runtime/src/lib.rs b/runtime/src/lib.rs
+index 711ccc87e..7cf0bed89 100644
+--- a/runtime/src/lib.rs
++++ b/runtime/src/lib.rs
+@@ -367,9 +367,24 @@ pub fn native_version() -> NativeVersion {
+ 
+ const NORMAL_DISPATCH_RATIO: Perbill = Perbill::from_percent(75);
+ 
++/// dtaostats-native (not part of subtensor): the spec version this runtime answers with,
++/// when a newer release on chain is followed with this code (0 = its own).
++pub static SPEC_IN_FORCE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
++
++pub struct Version;
++impl frame_support::traits::Get<RuntimeVersion> for Version {
++    fn get() -> RuntimeVersion {
++        let mut version = VERSION;
++        match SPEC_IN_FORCE.load(core::sync::atomic::Ordering::Relaxed) {
++            0 => {}
++            spec => version.spec_version = spec,
++        }
++        version
++    }
++}
++
+ parameter_types! {
+     pub const BlockHashCount: BlockNumber = 2400;
+-    pub const Version: RuntimeVersion = VERSION;
+     // We allow for 2 seconds of compute with a 6 second average block time.
+     pub BlockWeights: frame_system::limits::BlockWeights =
+         frame_system::limits::BlockWeights::with_sensible_defaults(
+diff --git a/vendor/polkadot-sdk/substrate/frame/metadata-hash-extension/src/lib.rs b/vendor/polkadot-sdk/substrate/frame/metadata-hash-extension/src/lib.rs
+index b57d0319c..15ac1d50f 100644
+--- a/vendor/polkadot-sdk/substrate/frame/metadata-hash-extension/src/lib.rs
++++ b/vendor/polkadot-sdk/substrate/frame/metadata-hash-extension/src/lib.rs
+@@ -81,11 +81,24 @@ const RUNTIME_METADATA: Option<[u8; 32]> = if let Some(hex) = option_env!("RUNTI
+ 	None
+ };
+ 
++/// dtaostats-native (not part of the SDK): the metadata hash of a newer release followed
++/// with this code, as four big-endian words (all 0 = the compiled one).
++pub static HASH_IN_FORCE: [core::sync::atomic::AtomicU64; 4] =
++	[const { core::sync::atomic::AtomicU64::new(0) }; 4];
++
++fn hash_in_force() -> Option<[u8; 32]> {
++	let mut hash = [0u8; 32];
++	for (bytes, word) in hash.chunks_exact_mut(8).zip(&HASH_IN_FORCE) {
++		bytes.copy_from_slice(&word.load(core::sync::atomic::Ordering::Relaxed).to_be_bytes());
++	}
++	(hash != [0u8; 32]).then_some(hash)
++}
++
+ impl MetadataHash {
+ 	/// Returns the metadata hash.
+ 	fn hash(&self) -> Option<[u8; 32]> {
+ 		match self {
+-			Self::FetchFromEnv => RUNTIME_METADATA,
++			Self::FetchFromEnv => hash_in_force().or(RUNTIME_METADATA),
+ 			Self::Custom(hash) => Some(*hash),
+ 		}
+ 	}

@@ -18,6 +18,7 @@ pallet-subtensor-swap = { git = "https://github.com/opentensor/subtensor", tag =
 subtensor-runtime-common = { git = "https://github.com/opentensor/subtensor", tag = "v507", features = ["std"] }
 subtensor-swap-interface = { git = "https://github.com/opentensor/subtensor", tag = "v507", features = ["std"] }
 
+frame-metadata-hash-extension = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/frame/metadata-hash-extension", default-features = false, features = ["std"] }
 frame-remote-externalities = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/utils/frame/remote-externalities" }
 frame-support = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/frame/support", default-features = false, features = ["std"] }
 frame-system = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/frame/system", default-features = false, features = ["std"] }

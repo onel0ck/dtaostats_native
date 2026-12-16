@@ -22,18 +22,23 @@ pub const COMPILED: Option<&str> = option_env!("RUNTIME_METADATA_HASH");
 
 pub fn compute() -> Result<String, String> {
     let opaque = Runtime::metadata_at_version(15).ok_or("runtime has no metadata V15")?;
+    let hash = digest(&opaque, VERSION.spec_version)?;
+    Ok(format!("0x{}", sp_core::hexdisplay::HexDisplay::from(&hash)))
+}
+
+/// The metadata hash of a runtime with this metadata (V15) and spec version.
+pub fn digest(opaque: &[u8], spec_version: u32) -> Result<[u8; 32], String> {
     let metadata = RuntimeMetadataPrefixed::decode(&mut &opaque[..])
         .map_err(|e| format!("decoding metadata: {e}"))?
         .1;
     let extra = ExtraInfo {
-        spec_version: VERSION.spec_version,
+        spec_version,
         spec_name: VERSION.spec_name.to_string(),
         base58_prefix: <Runtime as frame_system::Config>::SS58Prefix::get().into(),
         decimals: DECIMALS,
         token_symbol: TOKEN_SYMBOL.into(),
     };
-    let digest = generate_metadata_digest(&metadata, extra)?;
-    Ok(format!("0x{}", sp_core::hexdisplay::HexDisplay::from(&digest.hash())))
+    Ok(generate_metadata_digest(&metadata, extra)?.hash())
 }
 
 /// Refuse to import blocks with a binary that would reject wallet-signed transactions.

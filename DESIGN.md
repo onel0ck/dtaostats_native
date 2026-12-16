@@ -635,7 +635,7 @@ imported block's state-root check then proves that the build and the chain agree
 
 ### Patched dependencies
 
-Two dependencies are built from a checkout with a small patch, both kept in `patches/`
+Two dependencies are built from a checkout with small patches, all kept in `patches/`
 and applied by `scripts/vendor_patched.sh` (the Dockerfile runs it before the build;
 `.cargo/config.toml` points cargo at `vendor/`, which is not in git). The script fetches
 the pinned commits, checks them and applies the patches; `bump_subtensor.py` moves the
@@ -658,6 +658,9 @@ subtensor pin with the release and stops if a patch no longer applies.
   miners sell exactly that. While it is on, epoch credits to a hotkey's owner always mint
   shares. On Null-consensus subnets (sn58, sn116, sn120) the release credits a sole
   staker without minting any, which would show the owner's incentive as a staker's yield.
+* `runtime-spec-in-force.patch` (2 files) lets `serve` set the spec version and the metadata
+  hash the runtime answers with, for a newer release on trial (Runtime upgrades, below).
+  Unset, both are the release's own.
 * `safe-bigmath-ln2-cache.patch` speeds up the swap's fixed-point power function, which
   every swap and swap quote calls (53 % of a simulated block): `ln(1/2)` is computed once
   per precision instead of on every call, and results are memoized per thread (a pure
@@ -694,7 +697,27 @@ all with a warm cargo cache. The tree came back identical except one crate in
 The chain can enact a new runtime before this tool is rebuilt. Block N runs on the
 runtime stored in the state after N−1, so the block holding `set_code` is the last one
 the old runtime executes. `serve` checks the spec version of every block before it
-imports it and stops importing at the first block with another version. It then:
+imports it and stops importing at the first block with another version.
+
+**Most releases change nothing that a block's state shows** (v506 only a number, v507 one
+childkey check, less than five hours later). So a newer release is first tried with the
+embedded code. `serve` starts itself over, marks the output stale and waits for the first
+block of the new release (its storage migrations are not in the embedded code). It loads
+the state after that block and takes two things from the chain: the spec version, and the
+metadata hash (computed from the node's metadata V15), which wallets sign. Ten blocks must
+then reproduce, each checked against the state root in its header. The coinbase runs in
+every block, so a change to emission, injection or prices shows in the first one. After
+that the output resumes, and every later block is checked in the same way.
+`meta.embedded_spec_version` differs from `meta.spec_version` while this lasts, and the
+log says so.
+
+What this cannot see is a rule that no block has used yet, for example another threshold
+for an event the forecast expects in two weeks. So rebuilding with `bump_subtensor.py`
+stays the thing to do; this keeps the output alive until then.
+
+If one block does not reproduce, the node runs an older release, or the transaction
+format (`transaction_version`) changed, the release is refused. `data/refused_spec`
+remembers it across restarts. `serve` then:
 
 * keeps the last good output and marks it stale: `meta.stale = true`,
   `meta.stale_reason` ("chain runs spec_version 498, this build embeds 497"),
@@ -703,7 +726,7 @@ imports it and stops importing at the first block with another version. It then:
   rewritten; numbers and the CSV stay as they were;
 * stays up instead of exiting, so compose does not restart it in a loop. It checks
   the node's version every minute and repeats the error with the command every 10
-  minutes. If the node goes back to the embedded version, it resumes;
+  minutes. If the node reports another version, it starts over;
 * fails the health check: `dtaostats-native health` (the compose healthcheck) exits 1
   when the output is marked stale, or when its block is more than `--max-behind` blocks
   (default 50, 10 minutes) older than the clock, whatever the cause.
@@ -725,6 +748,16 @@ version 498 from a given time on), on a 32 vCPU box against its lite node, 2026-
 | proxy back to 497 (07:28:08) | 07:31:10 `the node runs spec_version 497 again: resuming`; cached state #9632638 loaded; `output already at #9632688: next written once caught up past it`; first write #9632715 with `stale: false`; health ok |
 
 No block older than the frozen one was written at any point.
+
+Trial of a newer release, on the live v507 chain (2026-12-16, 32 vCPU box, its own lite node):
+
+| case | observed |
+| --- | --- |
+| build embedding v506 | trial over 14 s after the start from a cached state; then output every block, `spec_version` 507, `embedded_spec_version` 506; 72 of 72 blocks matched, forecast running, health ok |
+| the same, one import made to fail after the trial | output frozen at the block before, marked stale, `refused_spec` written, process up, health exit 1 |
+| build embedding v507, proxy reports 508 after two minutes | `serve` starts itself over, the first trial block fails (signatures are for 507): frozen and stale, process up, health exit 1 |
+
+The drill table above is from the version before the trial existed.
 
 #### The real upgrade: 497 → 498 at block 9638795 (2026-12-03)
 
@@ -913,7 +946,7 @@ Two independent implementations agree, so the Python backend's comparison agains
 | trading_price, liq_price | ≤ 4e-15 relative |
 | tao_dereg_excess | within 0.01 τ on all 104 subnets with the old dissolution rule; 0 = 0 on 19 of the other 24 |
 | alpha_out | identical on 63 subnets; the original adds a fixed per-netuid offset (2,003 / 4,950 / 17,473 α) that the chain already applied once (the Python backend's DESIGN.md explains it) |
-| alpha_held, tao_locked, low_price | median 1.5e-4 / 8e-5: we count pending alpha as held |
+| alpha_held, tao_locked, low_price | median 1.5e-4 / 8e-5, because pending alpha was counted as held then; since 16 December `alpha_held` is `TotalAlphaStaked` plus protocol alpha, the original's definition, and pending alpha is only in `alpha_pending` |
 
 The same pattern, subnet for subnet, as the Python backend found at block 9630140.
 
