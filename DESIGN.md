@@ -778,10 +778,11 @@ runtime, whose new authority ids do not support it. Both patches in `patches/` a
 unchanged, and no code of the tool changed for the new runtime. The v502 build followed
 the live chain from a v502 lite node with every imported block's state root matching.
 
-#### 502 → 506
+#### 502 → 507
 
 v505 was tagged on 14 December and v506 a day later; v506 only raises `spec_version`.
-Finney runs 506 since block 9729426. v505 stops lowering
+Finney runs 506 since block 9729426 and 507 since block 9730748 (both 15 December);
+v507 changes one childkey check, and the patches apply unchanged. v505 stops lowering
 a subnet's share of the TAO emission by its miner burn
 (`scale_price_shares_by_miner_burn` is gone), which moves the forecast of many subnets;
 nothing had to be changed here for that, the rule is the runtime's. One hunk of
@@ -803,7 +804,8 @@ an ownership change that the runtime makes inside the forecast: a subnet older t
 passes to the hotkey whose lock conviction exceeds 18 % of the eligible alpha
 (`change_subnet_owner_if_needed`). sn74's challenger holds 17.4 % and matures past 18 %
 about three days later; from then on uid 0 is no longer an owner key, so its incentive is
-paid out and, in the miner scenario, sold. The Python backend does not model that rule.
+paid out and, in the miner scenario, sold. The Python backend
+missed the rule then and has it now: sn74 -3.6, largest difference 5.7 (sn136).
 
 ## Accuracy
 

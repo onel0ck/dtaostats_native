@@ -11,12 +11,12 @@ publish = false
 # rewrites every `tag`/`rev` below and regenerates .cargo/config.toml from that release.
 # ---------------------------------------------------------------------------------------
 [dependencies]
-node-subtensor-runtime = { git = "https://github.com/opentensor/subtensor", tag = "v506", features = ["std"] }
-pallet-alpha-assets = { git = "https://github.com/opentensor/subtensor", tag = "v506", features = ["std"] }
-pallet-subtensor = { git = "https://github.com/opentensor/subtensor", tag = "v506", features = ["std"] }
-pallet-subtensor-swap = { git = "https://github.com/opentensor/subtensor", tag = "v506", features = ["std"] }
-subtensor-runtime-common = { git = "https://github.com/opentensor/subtensor", tag = "v506", features = ["std"] }
-subtensor-swap-interface = { git = "https://github.com/opentensor/subtensor", tag = "v506", features = ["std"] }
+node-subtensor-runtime = { git = "https://github.com/opentensor/subtensor", tag = "v507", features = ["std"] }
+pallet-alpha-assets = { git = "https://github.com/opentensor/subtensor", tag = "v507", features = ["std"] }
+pallet-subtensor = { git = "https://github.com/opentensor/subtensor", tag = "v507", features = ["std"] }
+pallet-subtensor-swap = { git = "https://github.com/opentensor/subtensor", tag = "v507", features = ["std"] }
+subtensor-runtime-common = { git = "https://github.com/opentensor/subtensor", tag = "v507", features = ["std"] }
+subtensor-swap-interface = { git = "https://github.com/opentensor/subtensor", tag = "v507", features = ["std"] }
 
 frame-remote-externalities = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/utils/frame/remote-externalities" }
 frame-support = { path = "vendor/subtensor/vendor/polkadot-sdk/substrate/frame/support", default-features = false, features = ["std"] }

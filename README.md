@@ -3,7 +3,7 @@
 `dtaostats.json` / `dtaostats.csv` computed by the subtensor runtime itself.
 
 The tool links the runtime of the deployed subtensor release (`node-subtensor-runtime`,
-tag `v506` = spec version 506, finney's runtime since block 9729426) as a native Rust library, loads the live finney state the
+tag `v507` = spec version 507, finney's runtime since block 9730748) as a native Rust library, loads the live finney state the
 way `try-runtime` does, and then:
 
 * **follows the chain**: every finalized block is imported with
