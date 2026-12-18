@@ -11,11 +11,40 @@ index 9d1f72517..3f8c0fcd3 100644
 +        Ok(block_emission_u64.saturating_mul(crate::sim_step::get()))
      }
  }
+diff --git a/pallets/subtensor/src/coinbase/block_step.rs b/pallets/subtensor/src/coinbase/block_step.rs
+index 08e9ba6e0..e3a12e2fa 100644
+--- a/pallets/subtensor/src/coinbase/block_step.rs
++++ b/pallets/subtensor/src/coinbase/block_step.rs
+@@ -82,7 +82,8 @@ impl<T: Config + pallet_drand::Config> Pallet<T> {
+     }
+ 
+     fn update_moving_prices_for(netuids: &[NetUid]) {
+-        let fast_alpha = Self::fast_moving_price_weight();
++        // dtaostats-native: a forecast block of step K moves the averages as K updates would.
++        let fast_alpha = crate::sim_step::compound(Self::fast_moving_price_weight());
+         let current_block = Self::get_current_block_as_u64();
+         let moving_alpha = U64F64::saturating_from_num(SubnetMovingAlpha::<T>::get());
+         // Price anchors protect basket valuation and trading even when a subnet is not
+diff --git a/pallets/subtensor/src/coinbase/pool_liquidity_tax.rs b/pallets/subtensor/src/coinbase/pool_liquidity_tax.rs
+index 72c0755a1..579c5e657 100644
+--- a/pallets/subtensor/src/coinbase/pool_liquidity_tax.rs
++++ b/pallets/subtensor/src/coinbase/pool_liquidity_tax.rs
+@@ -83,7 +83,9 @@ impl<T: Config> Pallet<T> {
+         if bps == 0 {
+             return weight;
+         }
+-        let f_q64 = Self::pool_liquidity_tax_fraction_q64(bps);
++        // dtaostats-native: a forecast block of step K burns K blocks' fraction.
++        let f_q64 = Self::pool_liquidity_tax_fraction_q64(bps)
++            .saturating_mul(u128::from(crate::sim_step::get()));
+         if f_q64 == 0 {
+             return weight;
+         }
 diff --git a/pallets/subtensor/src/coinbase/run_coinbase.rs b/pallets/subtensor/src/coinbase/run_coinbase.rs
-index 8311d8ebd..6d874ae74 100644
+index 041a8e698..12355a70b 100644
 --- a/pallets/subtensor/src/coinbase/run_coinbase.rs
 +++ b/pallets/subtensor/src/coinbase/run_coinbase.rs
-@@ -441,7 +441,9 @@ impl<T: Config> Pallet<T> {
+@@ -497,7 +497,9 @@ impl<T: Config> Pallet<T> {
                  let mut order = Vec::with_capacity(subnets.len());
                  order.push(due_null);
                  order.extend(subnets.iter().copied().filter(|netuid| *netuid != due_null));
@@ -26,7 +55,7 @@ index 8311d8ebd..6d874ae74 100644
              }
              None => (configured, subnets.to_vec()),
          }
-@@ -739,6 +741,10 @@ impl<T: Config> Pallet<T> {
+@@ -811,6 +813,10 @@ impl<T: Config> Pallet<T> {
                  });
              }
  
@@ -38,7 +67,7 @@ index 8311d8ebd..6d874ae74 100644
          }
  
 diff --git a/pallets/subtensor/src/lib.rs b/pallets/subtensor/src/lib.rs
-index af80d1196..d008c27d1 100644
+index e91ab9479..403e9a69d 100644
 --- a/pallets/subtensor/src/lib.rs
 +++ b/pallets/subtensor/src/lib.rs
 @@ -45,6 +45,87 @@ pub mod subnets;
@@ -130,36 +159,18 @@ index af80d1196..d008c27d1 100644
  use macros::{config, dispatches, errors, events, genesis, hooks};
  
 diff --git a/pallets/subtensor/src/staking/stake_utils.rs b/pallets/subtensor/src/staking/stake_utils.rs
-index b42557f0b..ebb2824f7 100644
+index 2f8755db0..2ba99d211 100644
 --- a/pallets/subtensor/src/staking/stake_utils.rs
 +++ b/pallets/subtensor/src/staking/stake_utils.rs
-@@ -81,6 +81,7 @@ impl<T: Config> Pallet<T> {
-             Self::update_fast_moving_price(netuid);
-             return;
+@@ -112,6 +112,7 @@ impl<T: Config> Pallet<T> {
          };
+         let alpha =
+             Self::moving_price_step_with(netuid, first_emission_block, current_block, moving_alpha);
 +        let alpha: U64F64 = crate::sim_step::compound(alpha);
          // Because alpha = b / (b + h), where b and h > 0, alpha < 1, so 1 - alpha > 0.
          // We can use unsigned type here: U96F32
          let one_minus_alpha: U64F64 = U64F64::saturating_from_num(1.0).saturating_sub(alpha);
-@@ -110,7 +111,7 @@ impl<T: Config> Pallet<T> {
-         let next = match SubnetFastMovingPrice::<T>::get(netuid) {
-             None => spot,
-             Some(fast) => {
--                let alpha = Self::fast_moving_price_weight();
-+                let alpha = crate::sim_step::compound(Self::fast_moving_price_weight());
-                 if spot >= fast {
-                     fast.saturating_add(spot.saturating_sub(fast).saturating_mul(alpha))
-                 } else {
-@@ -133,7 +134,7 @@ impl<T: Config> Pallet<T> {
-     /// at spot.
-     pub fn update_gamma_price(netuid: NetUid) {
-         let spot: U64F64 = T::SwapInterface::current_alpha_price(netuid.into());
--        let alpha = Self::fast_moving_price_weight();
-+        let alpha = crate::sim_step::compound(Self::fast_moving_price_weight());
-         SubnetGammaPrice::<T>::mutate(netuid, |price| {
-             let rise = spot.saturating_sub(*price).min(*price);
-             *price = if *price == U64F64::from_num(0) {
-@@ -870,7 +871,10 @@ impl<T: Config> Pallet<T> {
+@@ -853,7 +854,10 @@ impl<T: Config> Pallet<T> {
          if amount.is_zero() {
              return;
          }
@@ -171,3 +182,16 @@ index b42557f0b..ebb2824f7 100644
              && (!T::LegacyAlphaCompatibility::get()
                  || (!TotalHotkeyShares::<T>::contains_key(hotkey, netuid)
                      && !Alpha::<T>::contains_key((hotkey, coldkey, netuid))))
+diff --git a/pallets/subtensor/src/subnets/registration.rs b/pallets/subtensor/src/subnets/registration.rs
+index b779b8c8d..e50b0d93c 100644
+--- a/pallets/subtensor/src/subnets/registration.rs
++++ b/pallets/subtensor/src/subnets/registration.rs
+@@ -854,7 +854,7 @@ impl<T: Config> Pallet<T> {
+     ///   where `f ^ BurnHalfLife = 1/2`.
+     /// * Burn uses [`MinBurn`, `MaxBurn`]; PoW uses [`MinDifficulty`, `MaxDifficulty`].
+     ///
+-    #[cfg(test)]
++    // dtaostats-native: also outside tests, for the step - 1 extra decays of a forecast block.
+     pub fn update_registration_prices_for_networks() {
+         Self::update_registration_prices_for(&Self::get_all_subnet_netuids());
+     }

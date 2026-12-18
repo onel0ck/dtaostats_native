@@ -19,9 +19,8 @@ What it does, all derived from the release's own files so nothing is hand-mainta
      crates that read it. Then cargo test (all of step 4 skipped with --no-build).
   5. scripts/vendor_patched.sh: the subtensor pin (tag, commit); the script then checks the
      release out into vendor/subtensor with patches/pallet-subtensor-step.patch, and
-     .cargo/config.toml points every subtensor crate there. If the release moved its
-     safe-bigmath pin, the script stops: refresh patches/safe-bigmath-ln2-cache.patch
-     (or drop that [patch] entry) first. DESIGN.md, "Patched dependencies".
+     .cargo/config.toml points every subtensor crate there. DESIGN.md, "Patched
+     dependencies".
 
 Only the Python standard library is used.
 """
@@ -132,7 +131,6 @@ def patch_tables(manifest: dict, tag: str) -> str:
 
 
 VENDOR_SCRIPT = ROOT / "scripts" / "vendor_patched.sh"
-SAFE_BIGMATH_GIT = "https://github.com/sam0x17/safe-bigmath"
 
 
 def tag_commit(tag: str) -> str:
@@ -149,11 +147,6 @@ def vendor_patched(manifest: dict, tag: str) -> str:
     script = re.sub(r"SUBTENSOR_TAG=\S+", f"SUBTENSOR_TAG={tag}", script)
     script = re.sub(r"SUBTENSOR_COMMIT=[0-9a-f]+", f"SUBTENSOR_COMMIT={tag_commit(tag)}", script)
     VENDOR_SCRIPT.write_text(script)
-    pinned = re.search(r"SAFE_BIGMATH_COMMIT=([0-9a-f]+)", script).group(1)
-    release = manifest["workspace"]["dependencies"].get("safe-bigmath", {}).get("rev")
-    if release != pinned:
-        sys.exit(f"subtensor {tag} pins safe-bigmath {release}, patches/ were made for {pinned}: "
-                 "refresh patches/safe-bigmath-ln2-cache.patch and SAFE_BIGMATH_COMMIT, or drop that patch")
     subprocess.run([str(VENDOR_SCRIPT)], cwd=ROOT, check=True)
     crates = []
     tree = ROOT / "vendor" / "subtensor"
@@ -165,10 +158,9 @@ def vendor_patched(manifest: dict, tag: str) -> str:
             crates.append(f'{name} = {{ path = "{member.relative_to(ROOT).as_posix()}" }}')
     return "\n".join([
         "",
-        "# The release itself and safe-bigmath, from vendor/ (scripts/vendor_patched.sh: pinned",
-        "# commits plus the patches in patches/; DESIGN.md, \"Patched dependencies\").",
+        "# The release itself, from vendor/ (scripts/vendor_patched.sh: the pinned",
+        "# commit plus the patches in patches/; DESIGN.md, \"Patched dependencies\").",
         f'[patch."{SUBTENSOR_GIT}"]', *crates,
-        "", f'[patch."{SAFE_BIGMATH_GIT}"]', 'safe-bigmath = { path = "vendor/safe-bigmath" }',
     ]) + "\n"
 
 

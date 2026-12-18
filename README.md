@@ -3,7 +3,7 @@
 `dtaostats.json` / `dtaostats.csv` computed by the subtensor runtime itself.
 
 The tool links the runtime of the deployed subtensor release (`node-subtensor-runtime`,
-tag `v507` = spec version 507, finney's runtime since block 9730748) as a native Rust library, loads the live finney state the
+tag `v508` = spec version 508, finney's runtime since block 9737441) as a native Rust library, loads the live finney state the
 way `try-runtime` does, and then:
 
 * **follows the chain**: every finalized block is imported with
@@ -78,14 +78,14 @@ no node disk, and its CPU load stays within the cores it is given (`DTAOSTATS_CP
   | base images `rust:1.89-bookworm`, `debian:bookworm-slim` | `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com` |
   | Debian packages (clang, libclang-dev, protobuf-compiler, ca-certificates) | `deb.debian.org` |
   | Rust crates | `index.crates.io`, `static.crates.io` |
-  | git dependencies: subtensor, its polkadot-sdk fork, substrate-fixed, safe-bigmath, timelock, zstd-sys/-safe (`Cargo.lock` pins every commit) | `github.com` (and `api.github.com`, which cargo asks first and can do without) |
+  | git dependencies: subtensor, its polkadot-sdk fork, substrate-fixed, timelock, zstd-sys/-safe (`Cargo.lock` pins every commit) | `github.com` (and `api.github.com`, which cargo asks first and can do without) |
 
   The Rust toolchain comes with the base image (`rust-toolchain.toml` names the same
   1.89), so `static.rust-lang.org` is not needed. To build where even these are closed:
   `cargo fetch --locked` on a machine with access fills `~/.cargo/registry` and
   `~/.cargo/git` (about 1.5 GB, every source the lock file names); `cargo vendor` turns
   them into a directory that `cargo build --offline` uses; run `scripts/vendor_patched.sh`
-  there as well and bring `vendor/` along (the patched release and safe-bigmath, from
+  there as well and bring `vendor/` along (the patched release, from
   `github.com`). The repository does not carry that tree (it is the whole Substrate source).
 * `docker compose run --rm test` compiles the tests in a container at run time, so it
   needs the build domains too.
@@ -270,7 +270,7 @@ Please point the tool at your own node: a full-state fetch is millions of reques
 
 ```sh
 apt install clang libclang-dev protobuf-compiler git   # rustup picks the toolchain from rust-toolchain.toml
-scripts/vendor_patched.sh                              # subtensor + safe-bigmath at their pins, patched (DESIGN.md)
+scripts/vendor_patched.sh                              # subtensor at its pin, patched (DESIGN.md)
 SKIP_WASM_BUILD=1 cargo build --release
 SKIP_WASM_BUILD=1 cargo test --release
 ```
@@ -337,7 +337,7 @@ scripts/compare.py          key-by-key diff of two dtaostats.json files
 scripts/fetch_state.py      past state from an archive node, one request at a time
 scripts/backtest_compare.py backtest against the real chain (DESIGN.md, Accuracy)
 scripts/upgrade_drill.py    proxy that fakes a runtime upgrade (DESIGN.md)
-scripts/vendor_patched.sh   pinned subtensor + safe-bigmath checkouts with patches/ applied
+scripts/vendor_patched.sh   pinned subtensor checkout with patches/ applied
 scripts/forecast_diff.py    forecast columns of two dtaostats.json, per subnet (accuracy tables)
 patches/                    the dependency patches (DESIGN.md, Patched dependencies)
 ```

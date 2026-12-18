@@ -1,6 +1,6 @@
 #!/bin/sh
-# Check out the two dependencies this tool builds with a patch, at their pinned commits,
-# and apply the patches in patches/ (DESIGN.md, "Patched dependencies"):
+# Check out the subtensor release this tool builds with, at its pinned commit, and apply
+# the patches in patches/ (DESIGN.md, "Patched dependencies"):
 #
 #   vendor/subtensor     subtensor release (the runtime); patches/pallet-subtensor-step.patch
 #                        adds the forecast's time step: block emission, price moving
@@ -8,9 +8,6 @@
 #                        patches/runtime-spec-in-force.patch: the spec version and
 #                        metadata hash the runtime answers with can be set (a newer
 #                        release followed with this code; unset = its own)
-#   vendor/safe-bigmath  the swap's fixed-point pow; patches/safe-bigmath-ln2-cache.patch
-#                        computes ln 2 once per precision and memoizes results (bit-identical)
-#
 # .cargo/config.toml points cargo at these directories ([patch] ... path = "vendor/...").
 # Run before any cargo command; the Dockerfile and `docker compose run test` do. Needs git
 # and github.com. Idempotent: a checkout that is already at the commit with the patch is
@@ -19,10 +16,8 @@ set -eu
 
 # --- pins (SUBTENSOR_* written by scripts/bump_subtensor.py) ---
 SUBTENSOR_URL=https://github.com/opentensor/subtensor
-SUBTENSOR_TAG=v507
-SUBTENSOR_COMMIT=c105acbefb108ef76170fcffeedd01a676ae2b40
-SAFE_BIGMATH_URL=https://github.com/sam0x17/safe-bigmath
-SAFE_BIGMATH_COMMIT=c37eadb7bfafea2ba4d5bf23d58beb4fcd12825b
+SUBTENSOR_TAG=v508
+SUBTENSOR_COMMIT=2ef149c0960e9e5495af2833b35574cb4e69ee8a
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$ROOT/vendor"
@@ -47,4 +42,3 @@ checkout() { # name url commit patch...
 }
 
 checkout subtensor "$SUBTENSOR_URL" "$SUBTENSOR_COMMIT" pallet-subtensor-step.patch runtime-spec-in-force.patch
-checkout safe-bigmath "$SAFE_BIGMATH_URL" "$SAFE_BIGMATH_COMMIT" safe-bigmath-ln2-cache.patch

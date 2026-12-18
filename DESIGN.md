@@ -635,18 +635,18 @@ imported block's state-root check then proves that the build and the chain agree
 
 ### Patched dependencies
 
-Two dependencies are built from a checkout with small patches, all kept in `patches/`
+The subtensor release is built from a checkout with two small patches, kept in `patches/`
 and applied by `scripts/vendor_patched.sh` (the Dockerfile runs it before the build;
 `.cargo/config.toml` points cargo at `vendor/`, which is not in git). The script fetches
-the pinned commits, checks them and applies the patches; `bump_subtensor.py` moves the
+the pinned commit, checks it and applies the patches; `bump_subtensor.py` moves the
 subtensor pin with the release and stops if a patch no longer applies.
 
-* `pallet-subtensor-step.patch` (4 files) adds the forecast's time step
+* `pallet-subtensor-step.patch` (7 files) adds the forecast's time step
   (Time steps, above): a thread-local `sim_step` that is 1 unless a forecast thread sets
-  it, used at four places: the block emission (`get_block_emission_for_issuance`,
-  times the step), the three price moving averages (`update_moving_price`,
-  `update_fast_moving_price`, `update_gamma_price`: the weight of `step` updates,
-  `1 - (1 - w)^step`), and the per-block epoch cap while a Null-consensus subnet is due
+  it, used at five places: the block emission (`get_block_emission_for_issuance`,
+  times the step), the three price moving averages (`update_moving_prices_for`
+  and `update_moving_price_with_spot`: the weight of `step` updates, `1 - (1 - w)^step`),
+  the pool liquidity tax of v508 (times the step; the tax is off on finney), and the per-block epoch cap while a Null-consensus subnet is due
   (`epoch_schedule_for_block`: at most `step` instead of 1). At step 1 every one of them
   returns the release's own value, so block import and step-1 forecasts are the release,
   bit for bit. Proof: the patched build re-executes live blocks with every state root
@@ -658,15 +658,15 @@ subtensor pin with the release and stops if a patch no longer applies.
   miners sell exactly that. While it is on, epoch credits to a hotkey's owner always mint
   shares. On Null-consensus subnets (sn58, sn116, sn120) the release credits a sole
   staker without minting any, which would show the owner's incentive as a staker's yield.
+  Since v508 the release compiles `update_registration_prices_for_networks` for its tests
+  only; the patch drops that `#[cfg(test)]`, since a forecast block of step K with the
+  registrations actor decays the burn price K - 1 more times through it. Block import never calls it.
 * `runtime-spec-in-force.patch` (2 files) lets `serve` set the spec version and the metadata
   hash the runtime answers with, for a newer release on trial (Runtime upgrades, below).
   Unset, both are the release's own.
-* `safe-bigmath-ln2-cache.patch` speeds up the swap's fixed-point power function, which
-  every swap and swap quote calls (53 % of a simulated block): `ln(1/2)` is computed once
-  per precision instead of on every call, and results are memoized per thread (a pure
-  function of its arguments, the cache is cleared at 65,536 entries). Outputs are
-  unchanged: safe-bigmath's own tests pass with the patch, and forecasts with and without
-  it are byte-identical. A simulated block went from 66.7-68.4 ms to 40.9 ms.
+A third patch, `safe-bigmath-ln2-cache.patch`, cached the swap's power function up to v507.
+v508 computes that function in plain 256-bit integers and no longer uses the library, so the
+patch is gone.
 
 ## Merging subtensor upgrades
 
@@ -811,7 +811,7 @@ runtime, whose new authority ids do not support it. Both patches in `patches/` a
 unchanged, and no code of the tool changed for the new runtime. The v502 build followed
 the live chain from a v502 lite node with every imported block's state root matching.
 
-#### 502 → 507
+#### 502 → 508
 
 v505 was tagged on 14 December and v506 a day later; v506 only raises `spec_version`.
 Finney runs 506 since block 9729426 and 507 since block 9730748 (both 15 December);
@@ -839,6 +839,22 @@ passes to the hotkey whose lock conviction exceeds 18 % of the eligible alpha
 about three days later; from then on uid 0 is no longer an owner key, so its incentive is
 paid out and, in the miner scenario, sold. The Python backend
 missed the rule then and has it now: sn74 -3.6, largest difference 5.7 (sn136).
+
+v508 was tagged on 16 December and finney runs it since block 9737441, less than an hour
+after the tag. It keeps the emission rules but splits amounts to the exact rao, replaces
+the swap's power function and corrects `SubnetAlphaOut` in a migration, so a v507 build
+does not reproduce its blocks. The price averages now take one spot price and one weight
+per block from `update_moving_prices_for`, so the step patch was moved there.
+
+Two changes were needed. v508 compiles `update_registration_prices_for_networks` for its
+tests only (block import calls `update_registration_prices_for`), and the forecast uses it
+for the step - 1 extra burn-price decays of a block with the registrations actor, so the
+step patch drops that `#[cfg(test)]`. And the safe-bigmath patch went with the library.
+`dtaostats-native metadata-hash` gives 0x4c2711eb...57ff, the hash finney's v508 runtime
+reports. The v508 build followed the live chain from a v508 lite node with every imported
+block's state root matching (60 blocks in the first 15 minutes, none differing); the first
+document came 10 minutes after `docker compose up -d` on a fresh cache, the 1-day forecast
+92 s later, and the tests pass (21).
 
 ## Accuracy
 
