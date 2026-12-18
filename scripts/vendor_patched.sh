@@ -16,8 +16,8 @@ set -eu
 
 # --- pins (SUBTENSOR_* written by scripts/bump_subtensor.py) ---
 SUBTENSOR_URL=https://github.com/opentensor/subtensor
-SUBTENSOR_TAG=v509
-SUBTENSOR_COMMIT=30a3d5cd5ab804e570d2e0c22b278cb426687f67
+SUBTENSOR_TAG=v600
+SUBTENSOR_COMMIT=e51a5410a594c9e9db91ea3cac66c093e0c832ce
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$ROOT/vendor"

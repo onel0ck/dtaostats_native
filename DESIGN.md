@@ -811,7 +811,7 @@ runtime, whose new authority ids do not support it. Both patches in `patches/` a
 unchanged, and no code of the tool changed for the new runtime. The v502 build followed
 the live chain from a v502 lite node with every imported block's state root matching.
 
-#### 502 → 509
+#### 502 → 600
 
 v505 was tagged on 14 December and v506 a day later; v506 only raises `spec_version`.
 Finney runs 506 since block 9729426 and 507 since block 9730748 (both 15 December);
@@ -861,6 +861,11 @@ gate (credited stake flows that decay with elapsed blocks) and changes lending, 
 gamma. `bump_subtensor.py v509` applied both patches unchanged, built, and the 21 tests
 pass; nothing else needed changing here. The new decays are written in elapsed blocks, and
 a forecast block of step K advances the block number by K, so they need no step patch.
+
+v600 was tagged on 18 December and finney runs it since block 9751812. It ranks
+subnets for the flow gate by credited flow over the square root of the pool's TAO
+(`FlowRankKey`), which changes emission shares only while the flow gate is on.
+`bump_subtensor.py v600` applied both patches unchanged, built, and the 21 tests pass.
 
 ## Accuracy
 
